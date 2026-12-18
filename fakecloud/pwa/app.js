@@ -14,6 +14,10 @@ const scheduleMap = new VacuumMap(
   document.querySelector("#schedule-map-canvas"), handleScheduleMapTap, handleScheduleZoneDraw
 );
 const scheduleDialog = document.querySelector("#schedule-map-dialog");
+const restrictionMap = new VacuumMap(
+  document.querySelector("#restriction-map-canvas"), null, handleRestrictionDraw
+);
+const restrictionDialog = document.querySelector("#restriction-dialog");
 let activeHistory;
 let selectedRooms = [];
 let selectedZone = null;
@@ -22,6 +26,9 @@ let scheduleZone = null;
 let scheduleSpot = null;
 let scheduleDraftRooms = [];
 let scheduleDraftZone = null;
+let restrictionDrafts = [];
+let restrictionMode = "forbid";
+let restrictionSaving = false;
 let cleaningMode = null;
 let eventSource;
 let toastTimer;
@@ -278,6 +285,7 @@ async function loadMap() {
     note.textContent = "Tap a room for selective cleaning · Drag to pan";
     updateRoomControls();
     updateScheduleTargetControls();
+    updateRestrictionControls();
   } catch (error) {
     if (error.status === 401) {
       showLogin("Your session has expired. Enter the access token again.");
@@ -331,6 +339,98 @@ async function loadHistory() {
     if (error.status === 401) showLogin("Your session has expired. Enter the access token again.");
   } finally {
     historyLoading = false;
+  }
+}
+
+function updateRestrictionControls() {
+  const restrictions = vacuumMap.getRestrictions();
+  document.querySelector("#restriction-controls").hidden = !vacuumMap.document;
+  document.querySelector("#restriction-count").textContent = restrictions.length
+    ? `${restrictions.length} active` : "None";
+  if (!restrictionDialog.open) return;
+  ["forbid", "line"].forEach(mode => {
+    document.querySelector(`#restriction-mode-${mode}`).setAttribute(
+      "aria-pressed", String(restrictionMode === mode)
+    );
+  });
+  document.querySelector("#restriction-instructions").textContent = restrictionMode === "forbid"
+    ? "Drag a rectangle over an area the robot should avoid."
+    : "Drag a line where the robot should not cross.";
+  restrictionMap.setCleaningTarget(restrictionMode, null);
+  restrictionMap.setRestrictions(restrictionDrafts);
+  document.querySelector("#restriction-empty").hidden = restrictionDrafts.length > 0;
+  const list = document.querySelector("#restriction-list");
+  list.replaceChildren();
+  restrictionDrafts.forEach((restriction, index) => {
+    const item = document.createElement("div");
+    item.className = "restriction-item";
+    const label = document.createElement("span");
+    if (restriction.type === "forbid") {
+      label.textContent = `No-go zone ${index + 1} · ${zoneDimensions(restriction.zone)}`;
+    } else {
+      const length = Math.hypot(
+        restriction.points[2] - restriction.points[0], restriction.points[3] - restriction.points[1]
+      ) / 1000;
+      label.textContent = `Virtual wall ${index + 1} · ${length.toFixed(1)} m`;
+    }
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.textContent = "Remove";
+    remove.setAttribute("aria-label", `Remove ${restriction.type === "forbid" ? "no-go zone" : "virtual wall"} ${index + 1}`);
+    remove.disabled = restrictionSaving;
+    remove.addEventListener("click", () => {
+      restrictionDrafts.splice(index, 1);
+      updateRestrictionControls();
+    });
+    item.append(label, remove);
+    list.append(item);
+  });
+  document.querySelector("#restriction-save").disabled = restrictionSaving || !latestSnapshot?.online;
+  document.querySelector("#restriction-save").textContent = restrictionSaving ? "Saving…" : "Save restrictions";
+  document.querySelector("#restriction-cancel").disabled = restrictionSaving;
+}
+
+function openRestrictionEditor() {
+  if (!vacuumMap.document) return;
+  restrictionDrafts = vacuumMap.getRestrictions();
+  restrictionMode = "forbid";
+  restrictionSaving = false;
+  document.querySelector("#restriction-error").textContent = "";
+  restrictionDialog.showModal();
+  restrictionMap.setData(vacuumMap.document);
+  restrictionMap.updateStatus(latestSnapshot?.status, []);
+  updateRestrictionControls();
+}
+
+function handleRestrictionDraw(coordinates) {
+  if (restrictionDrafts.length >= 30) {
+    document.querySelector("#restriction-error").textContent = "A maximum of 30 restrictions is supported.";
+    return;
+  }
+  restrictionDrafts.push(restrictionMode === "forbid"
+    ? { type: "forbid", zone: coordinates }
+    : { type: "line", points: coordinates });
+  document.querySelector("#restriction-error").textContent = "";
+  updateRestrictionControls();
+}
+
+async function saveRestrictions() {
+  if (restrictionSaving) return;
+  restrictionSaving = true;
+  document.querySelector("#restriction-error").textContent = "";
+  updateRestrictionControls();
+  try {
+    await api("api/restrictions", {
+      method: "POST", body: JSON.stringify({ restrictions: restrictionDrafts })
+    });
+    restrictionDialog.close();
+    showToast("Map restrictions saved");
+  } catch (error) {
+    if (error.status === 401) showLogin("Your session has expired. Enter the access token again.");
+    else document.querySelector("#restriction-error").textContent = error.message;
+  } finally {
+    restrictionSaving = false;
+    updateRestrictionControls();
   }
 }
 
@@ -596,6 +696,9 @@ function render(snapshot) {
     button.setAttribute("aria-pressed", String(button.dataset.power === power));
   });
   document.querySelector("#room-clean").disabled = !online || commandPending || !hasCleaningTarget();
+  if (restrictionDialog.open) {
+    document.querySelector("#restriction-save").disabled = restrictionSaving || !online;
+  }
 }
 
 async function refresh() {
@@ -628,6 +731,20 @@ function connectEvents() {
     connectionNote.textContent = "Reconnecting";
   });
 }
+
+document.querySelector("#edit-restrictions").addEventListener("click", openRestrictionEditor);
+document.querySelector("#restriction-close").addEventListener("click", () => restrictionDialog.close());
+document.querySelector("#restriction-cancel").addEventListener("click", () => restrictionDialog.close());
+document.querySelector("#restriction-save").addEventListener("click", saveRestrictions);
+["forbid", "line"].forEach(mode => {
+  document.querySelector(`#restriction-mode-${mode}`).addEventListener("click", () => {
+    restrictionMode = mode;
+    updateRestrictionControls();
+  });
+});
+restrictionDialog.addEventListener("click", event => {
+  if (event.target === restrictionDialog && !restrictionSaving) restrictionDialog.close();
+});
 
 [
   ["#schedule-hour", 24, 9],
@@ -769,6 +886,7 @@ window.addEventListener("resize", () => {
   if (!document.querySelector("#map-view").hidden) vacuumMap.fit();
   if (historyDialog.open) historyMap.fit();
   if (scheduleDialog.open) scheduleMap.fit();
+  if (restrictionDialog.open) restrictionMap.fit();
 });
 
 loginForm.addEventListener("submit", async event => {

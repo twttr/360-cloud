@@ -817,6 +817,71 @@ def start_zone_cleaning(zones, repeats, usid, taskid):
     return send_robot_command("30000", payload, usid=usid, taskid=taskid)
 
 
+def prepare_restrictions(restrictions):
+    if not isinstance(restrictions, list) or len(restrictions) > 30:
+        raise ValueError("Choose up to 30 no-go zones and virtual walls")
+    try:
+        with open(MAP_FILE) as f:
+            document = json.load(f)
+        map_id = document["mapId"]
+        if not isinstance(map_id, int) or isinstance(map_id, bool) or map_id < 0:
+            raise ValueError
+    except (FileNotFoundError, ValueError, KeyError, TypeError):
+        raise ValueError("Map is not available yet")
+    areas = []
+    for index, restriction in enumerate(restrictions):
+        if not isinstance(restriction, dict):
+            raise ValueError("Invalid map restriction")
+        kind = restriction.get("type")
+        coordinates = restriction.get("zone" if kind == "forbid" else "points")
+        if (kind not in ("forbid", "line") or not isinstance(coordinates, list)
+                or len(coordinates) != 4
+                or any(not isinstance(value, (int, float)) or isinstance(value, bool)
+                       or not math.isfinite(value) or abs(value) > 100000 for value in coordinates)):
+            raise ValueError("Invalid restriction coordinates")
+        x1, y1, x2, y2 = (round(value) for value in coordinates)
+        area = {
+            "active": kind,
+            "forbidType": "all",
+            "id": index + 1,
+            "tag": "forever",
+            "relativeRoom": -1,
+        }
+        if kind == "forbid":
+            left, right = sorted((x1, x2))
+            top, bottom = sorted((y1, y2))
+            if right - left < 250 or bottom - top < 250:
+                raise ValueError("Each no-go zone must be at least 0.25 m wide and high")
+            if right - left > 20000 or bottom - top > 20000:
+                raise ValueError("Each no-go zone must be smaller than 20 m in both directions")
+            area.update({
+                "name": f"rect{index + 1}",
+                "vertexs": [[right, top], [left, top], [left, bottom], [right, bottom]],
+            })
+        else:
+            length = math.hypot(x2 - x1, y2 - y1)
+            if length < 100 or length > 20000:
+                raise ValueError("Each virtual wall must be between 0.1 m and 20 m long")
+            area.update({"name": f"LineForbid{index + 1}", "vertexs": [[x1, y1], [x2, y2]]})
+        areas.append(area)
+    return map_id, areas
+
+
+def save_restrictions(restrictions, usid, taskid):
+    map_id, areas = prepare_restrictions(restrictions)
+    payload = {
+        "cmds": [
+            {"infoType": "21003", "data": {"value": areas, "mapId": map_id}},
+            {"infoType": "21023", "data": {
+                "cleanId": [area["id"] for area in areas] + [-1],
+                "extraAreas": [], "mapId": map_id,
+            }},
+        ],
+        "mainCmds": [""],
+    }
+    return send_robot_command("30000", payload, usid=usid, taskid=taskid)
+
+
 def validate_schedule(request):
     if not isinstance(request, dict):
         raise ValueError("Invalid schedule")
@@ -1077,6 +1142,19 @@ def pwa_handle_http(conn, method, path, headers, body, peer):
                 save_state()
             pwa_publish()
             return json_response(200, result)
+        if clean_path == "/pwa/api/restrictions" and method == "POST":
+            if not ROBOT_PUSH.get("conn"):
+                return json_response(409, {"error": "Robot is offline"})
+            try:
+                request = json.loads(body or b"{}")
+                restrictions = request["restrictions"]
+                prepare_restrictions(restrictions)
+            except (ValueError, AttributeError, KeyError, TypeError) as error:
+                return json_response(400, {"error": str(error) or "Invalid map restrictions"})
+            taskid = secrets.token_hex(8)
+            if not save_restrictions(restrictions, "pwa", taskid):
+                return json_response(409, {"error": "Robot is offline"})
+            return json_response(200, {"sent": True, "count": len(restrictions)})
         if clean_path == "/pwa/api/command" and method == "POST":
             try:
                 action = json.loads(body or b"{}").get("action")

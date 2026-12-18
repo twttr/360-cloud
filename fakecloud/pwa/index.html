@@ -120,6 +120,10 @@
             <button id="room-clean" class="primary-button" type="button" disabled>Clean selected rooms</button>
           </div>
         </div>
+        <div id="restriction-controls" class="restriction-controls" hidden>
+          <button id="edit-restrictions" type="button">Edit no-go zones & virtual walls</button>
+          <span id="restriction-count"></span>
+        </div>
       </section>
 
       <section class="section-block controls-section" aria-labelledby="controls-title">
@@ -258,6 +262,31 @@
       <p class="local-note">Controlled by your local cloud. Live updates arrive automatically.</p>
     </main>
   </div>
+
+  <dialog id="restriction-dialog" class="history-dialog restriction-dialog" aria-labelledby="restriction-dialog-title">
+    <div class="history-dialog-heading">
+      <div>
+        <p class="eyebrow">MAP RESTRICTIONS</p>
+        <h2 id="restriction-dialog-title">No-go zones & virtual walls</h2>
+      </div>
+      <button id="restriction-close" class="history-close" type="button" aria-label="Close restriction editor">×</button>
+    </div>
+    <div class="restriction-modes" role="group" aria-label="Restriction type">
+      <button id="restriction-mode-forbid" type="button" aria-pressed="true">Draw no-go zone</button>
+      <button id="restriction-mode-line" type="button" aria-pressed="false">Draw virtual wall</button>
+    </div>
+    <p id="restriction-instructions" class="schedule-map-instructions">Drag a rectangle over an area the robot should avoid.</p>
+    <div class="history-map-view restriction-map-view">
+      <canvas id="restriction-map-canvas" role="img" aria-label="Map restriction editor. Drag to draw."></canvas>
+    </div>
+    <div id="restriction-list" class="restriction-list"></div>
+    <p id="restriction-empty" class="restriction-empty">No restrictions. Draw one on the map.</p>
+    <p id="restriction-error" class="form-error" role="alert"></p>
+    <div class="schedule-map-actions">
+      <button id="restriction-cancel" class="text-button" type="button">Cancel</button>
+      <button id="restriction-save" class="primary-button" type="button">Save restrictions</button>
+    </div>
+  </dialog>
 
   <dialog id="schedule-map-dialog" class="history-dialog schedule-map-dialog" aria-labelledby="schedule-map-title">
     <div class="history-dialog-heading">

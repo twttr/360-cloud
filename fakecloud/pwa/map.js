@@ -11,6 +11,7 @@ class VacuumMap {
     this.selectionMode = false;
     this.targetMode = null;
     this.zone = null;
+    this.restrictions = null;
     this.track = [];
     this.onRoomTap = onRoomTap;
     this.onZoneDraw = onZoneDraw;
@@ -84,15 +85,38 @@ class VacuumMap {
     return this.rooms.map(({ id, name }) => ({ id, name }));
   }
 
+  getRestrictions() {
+    const areas = this.document?.area;
+    if (!Array.isArray(areas)) return [];
+    return areas.flatMap(area => {
+      const vertices = area?.vertexs;
+      if (!Array.isArray(vertices)) return [];
+      if (area.active === "forbid" && vertices.length >= 4) {
+        return [{ type: "forbid", zone: [...vertices[0], ...vertices[2]] }];
+      }
+      if (area.active === "line" && vertices.length >= 2) {
+        return [{ type: "line", points: [...vertices[0], ...vertices[1]] }];
+      }
+      return [];
+    });
+  }
+
+  setRestrictions(restrictions) {
+    this.restrictions = restrictions;
+    this.draw(this.status);
+  }
+
   setCleaningTarget(mode, zone) {
     this.targetMode = mode;
     this.zone = zone;
-    this.canvas.style.cursor = mode === "zone" ? "crosshair" : "grab";
-    this.canvas.setAttribute("aria-label", mode === "zone"
-      ? "Vacuum map. Drag to draw a rectangular cleaning zone."
-      : mode === "spot"
-        ? "Vacuum map. Tap a location to place a cleaning spot."
-        : "Vacuum map with room names, cleaning trail, and live robot position. Drag to pan.");
+    this.canvas.style.cursor = ["zone", "forbid", "line"].includes(mode) ? "crosshair" : "grab";
+    this.canvas.setAttribute("aria-label", mode === "zone" || mode === "forbid"
+      ? "Vacuum map. Drag to draw a rectangular area."
+      : mode === "line"
+        ? "Vacuum map. Drag to draw a virtual wall."
+        : mode === "spot"
+          ? "Vacuum map. Tap a location to place a cleaning spot."
+          : "Vacuum map with room names, cleaning trail, and live robot position. Drag to pan.");
     this.draw(this.status);
   }
 
@@ -402,12 +426,51 @@ class VacuumMap {
     const ratio = window.devicePixelRatio || 1;
     const context = this.context;
     context.save();
-    context.fillStyle = "rgba(39, 103, 73, 0.2)";
-    context.strokeStyle = "#276749";
-    context.lineWidth = Math.max(2, ratio * 2);
-    context.setLineDash([8 * ratio, 5 * ratio]);
-    context.fillRect(first.x, first.y, second.x - first.x, second.y - first.y);
-    context.strokeRect(first.x, first.y, second.x - first.x, second.y - first.y);
+    if (this.targetMode === "line") {
+      context.strokeStyle = "#c84b43";
+      context.lineWidth = Math.max(4, ratio * 4);
+      context.lineCap = "round";
+      context.beginPath();
+      context.moveTo(first.x, first.y);
+      context.lineTo(second.x, second.y);
+      context.stroke();
+    } else {
+      context.fillStyle = "rgba(39, 103, 73, 0.2)";
+      context.strokeStyle = "#276749";
+      context.lineWidth = Math.max(2, ratio * 2);
+      context.setLineDash([8 * ratio, 5 * ratio]);
+      context.fillRect(first.x, first.y, second.x - first.x, second.y - first.y);
+      context.strokeRect(first.x, first.y, second.x - first.x, second.y - first.y);
+    }
+    context.restore();
+  }
+
+  drawRestrictions() {
+    const restrictions = Array.isArray(this.restrictions) ? this.restrictions : this.getRestrictions();
+    const context = this.context;
+    const ratio = window.devicePixelRatio || 1;
+    context.save();
+    restrictions.forEach(restriction => {
+      const coordinates = restriction.type === "forbid" ? restriction.zone : restriction.points;
+      if (!Array.isArray(coordinates) || coordinates.length !== 4) return;
+      const first = this.point(coordinates.slice(0, 2));
+      const second = this.point(coordinates.slice(2, 4));
+      if (!first || !second) return;
+      context.strokeStyle = "#c84b43";
+      context.fillStyle = "rgba(200, 75, 67, 0.22)";
+      context.lineWidth = Math.max(2, ratio * 2);
+      if (restriction.type === "forbid") {
+        context.fillRect(first.x, first.y, second.x - first.x, second.y - first.y);
+        context.strokeRect(first.x, first.y, second.x - first.x, second.y - first.y);
+      } else {
+        context.lineWidth = Math.max(4, ratio * 4);
+        context.lineCap = "round";
+        context.beginPath();
+        context.moveTo(first.x, first.y);
+        context.lineTo(second.x, second.y);
+        context.stroke();
+      }
+    });
     context.restore();
   }
 
@@ -443,6 +506,7 @@ class VacuumMap {
     context.imageSmoothingEnabled = false;
     context.drawImage(this.image, this.offsetX, this.offsetY,
       this.width * this.scale, this.height * this.scale);
+    this.drawRestrictions();
     this.drawTrack();
     this.drawZone();
     this.drawRoomLabels();
@@ -486,7 +550,7 @@ class VacuumMap {
         x: event.clientX, y: event.clientY, startX: event.clientX, startY: event.clientY
       });
       this.moved = this.pointers.size > 1;
-      if (this.targetMode === "zone") this.draftZone = [point, point];
+      if (["zone", "forbid", "line"].includes(this.targetMode)) this.draftZone = [point, point];
     });
     this.canvas.addEventListener("pointermove", event => {
       if (!this.pointers.has(event.pointerId)) return;
@@ -496,7 +560,7 @@ class VacuumMap {
       }
       this.pointers.set(event.pointerId, { ...previous, x: event.clientX, y: event.clientY });
       if (this.pointers.size !== 1) return;
-      if (this.targetMode === "zone") {
+      if (["zone", "forbid", "line"].includes(this.targetMode)) {
         this.draftZone = [this.draftZone[0], canvasPoint(event)];
       } else {
         const ratio = window.devicePixelRatio || 1;
@@ -508,7 +572,7 @@ class VacuumMap {
     const release = event => {
       const wasTap = event.type === "pointerup" && !this.moved && this.pointers.size === 1;
       this.pointers.delete(event.pointerId);
-      if (event.type === "pointerup" && this.targetMode === "zone" && this.draftZone) {
+      if (event.type === "pointerup" && ["zone", "forbid", "line"].includes(this.targetMode) && this.draftZone) {
         const start = this.worldPoint(this.draftZone[0]);
         const end = this.worldPoint(this.draftZone[1]);
         this.draftZone = null;
