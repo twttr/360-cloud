@@ -109,7 +109,8 @@ commands require authentication. The browser API is under `/pwa/api/`:
 - `POST /command` with `{"action":"start|pause|dock|find"}`: whitelisted
   robot commands
 - `POST /clean-rooms` with `{"roomIds":[2,0,1]}`: clean valid rooms in the
-  supplied order using the map's complete room configuration and command `26100`
+  supplied order. Command `26100` starts cleaning; the robot retrieves the
+  selected room configuration from `/clean/record/getAreaSetting`
 - `GET /events`: Server-Sent Events carrying live status snapshots
 - `GET /map`: latest compressed map and room metadata
 - `POST /session` and `DELETE /session`: log in and out

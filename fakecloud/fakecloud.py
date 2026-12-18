@@ -544,6 +544,13 @@ def prepare_room_cleaning(room_ids):
     return str(clean_id), area_setting
 
 
+def start_room_cleaning(clean_id, area_setting, usid, taskid):
+    STATE["room_cleaning"] = {"cleanId": str(clean_id), "areaSetting": area_setting}
+    save_state()
+    data = {"cleanid": str(clean_id), "cmd": "start", "mapId": 0, "mapUrl": ""}
+    return send_robot_command("26100", data, usid=usid, taskid=taskid, raw=True)
+
+
 def pwa_authenticated(headers):
     if len(PWA_TOKEN) < 16:
         return False
@@ -668,8 +675,7 @@ def pwa_handle_http(conn, method, path, headers, body, peer):
             if not ROBOT_PUSH.get("conn"):
                 return json_response(409, {"error": "Robot is offline"})
             taskid = secrets.token_hex(8)
-            data = {"cleanId": clean_id, "areaSetting": area_setting}
-            if not send_robot_command("26100", data, usid="pwa", taskid=taskid):
+            if not start_room_cleaning(clean_id, area_setting, "pwa", taskid):
                 return json_response(503, {"error": "Command could not be sent"})
             log(f"   PWA room cleaning requested: cleanId={clean_id} rooms={room_ids}")
             return json_response(202, {"accepted": True, "taskid": taskid, "roomIds": room_ids})
@@ -735,14 +741,14 @@ def store_map_upload(content_type, body):
     return False
 
 
-def send_robot_command(info_type, data, usid="app", taskid=None):
+def send_robot_command(info_type, data, usid="app", taskid=None, raw=False):
     """Push a command to the robot NOW (its push channel must be connected).
     Returns True if sent."""
     conn = ROBOT_PUSH.get("conn")
     if not conn or not STATE.get("pushkey"):
         return False
     inner = {
-        "data": data if isinstance(data, str) else json.dumps(data, ensure_ascii=False),
+        "data": data if raw or isinstance(data, str) else json.dumps(data, ensure_ascii=False),
         "extend": {"taskid": taskid or secrets.token_hex(8), "usid": usid},
         "infoType": str(info_type),
         "sn": ROBOT_SN,
@@ -962,12 +968,36 @@ def fake_response(method, path, headers, body, c, local_ip=""):
             return 200, "application/json", jbody(100, {"taskid": taskid}, "Invalid areaSetting")
         if not ROBOT_PUSH.get("conn"):
             return 200, "application/json", jbody(212, {"taskid": taskid}, "Kehrroboter ist offline")
-        data = {"cleanId": clean_id, "areaSetting": area_setting}
-        ok = send_robot_command("26100", data, usid="app", taskid=taskid)
+        ok = start_room_cleaning(clean_id, area_setting, "app", taskid)
         log(f"   app room cleaning: cleanId={params.get('cleanId', [''])[0]} -> {'sent' if ok else 'FAILED'}")
         return 200, "application/json", jbody(0 if ok else 212,
                                               {"taskid": taskid},
                                               "Succeeded" if ok else "Kehrroboter ist offline")
+    if path.startswith("/clean/record/getAreaSetting"):
+        pending = STATE.get("room_cleaning") or {}
+        clean_id = params.get("cleanId", [""])[0]
+        area_setting = pending.get("areaSetting") if pending.get("cleanId") == clean_id else None
+        if area_setting is None:
+            try:
+                with open(MAP_FILE) as f:
+                    area_setting = json.load(f).get("smartArea")
+            except (FileNotFoundError, ValueError):
+                pass
+        if not isinstance(area_setting, dict):
+            return 200, "application/json", jbody(100, errmsg="Area settings are not available")
+        return 200, "application/json", jbody(0, {
+            "areaSetting": json.dumps(area_setting, separators=(",", ":"), ensure_ascii=False)})
+    if path.startswith("/clean/record/getOne"):
+        try:
+            with open(MAP_FILE) as f:
+                record = json.load(f)
+        except (FileNotFoundError, ValueError):
+            return 200, "application/json", jbody(100, errmsg="Map is not available")
+        pending = STATE.get("room_cleaning") or {}
+        if pending.get("cleanId") == record.get("cleanId"):
+            record["smartArea"] = pending["areaSetting"]
+        record["SN"] = ROBOT_SN
+        return 200, "application/json", jbody(0, {"record": record})
     if path.startswith("/clean/ad/applist"):
         return 200, "application/json", jbody(0, {"data": []})
     if path.startswith("/clean/record/statis") or path.startswith("/clean/record/allStatis"):
