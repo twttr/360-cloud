@@ -95,7 +95,7 @@ class VacuumMap {
       } else {
         color = palette[cell % (palette.length - 1) + 1];
       }
-      const offset = index * 4;
+      const offset = ((this.height - 1 - y) * this.width + x) * 4;
       pixels.data[offset] = color[0];
       pixels.data[offset + 1] = color[1];
       pixels.data[offset + 2] = color[2];
@@ -146,7 +146,7 @@ class VacuumMap {
     if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
     return {
       x: (x / 1000 - this.xMin) / this.resolution * this.scale + this.offsetX,
-      y: (y / 1000 - this.yMin) / this.resolution * this.scale + this.offsetY
+      y: (this.height - (y / 1000 - this.yMin) / this.resolution) * this.scale + this.offsetY
     };
   }
 
@@ -186,7 +186,7 @@ class VacuumMap {
     const charger = this.point(this.document.chargeHandlePos);
     this.drawMarker(charger, "#64736a");
     const robot = this.point(status.pos);
-    this.drawMarker(robot, "#276749", -Number(status.phi) / 1000);
+    this.drawMarker(robot, "#276749", Number(status.phi) / 1000);
   }
 
   zoom(factor, x = this.canvas.width / 2, y = this.canvas.height / 2) {
