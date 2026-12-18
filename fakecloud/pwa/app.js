@@ -46,6 +46,47 @@ themeToggle.addEventListener("click", () => window.vacuumTheme.cycle());
 window.addEventListener("vacuumthemechange", syncTheme);
 syncTheme();
 
+const appViews = [...document.querySelectorAll("[data-view]")];
+const navigationButtons = [...document.querySelectorAll("[data-nav-view]")];
+const devicePanels = [...document.querySelectorAll("[data-device-view]")];
+const validViews = new Set(appViews.map(view => view.dataset.view));
+const validDevicePanels = new Set(devicePanels.map(panel => panel.dataset.deviceView));
+
+function navigate(view, panel) {
+  const hash = `#${view}${view === "device" && panel ? `/${panel}` : ""}`;
+  if (window.location.hash === hash) renderRoute();
+  else window.location.hash = hash;
+}
+
+function renderRoute() {
+  document.querySelectorAll("dialog[open]").forEach(dialog => dialog.close());
+  const [requestedView, requestedPanel] = window.location.hash.slice(1).split("/");
+  const view = validViews.has(requestedView) ? requestedView : "clean";
+  const panel = validDevicePanels.has(requestedPanel) ? requestedPanel : null;
+  appViews.forEach(item => { item.hidden = item.dataset.view !== view; });
+  navigationButtons.forEach(button => {
+    if (button.dataset.navView === view) button.setAttribute("aria-current", "page");
+    else button.removeAttribute("aria-current");
+  });
+  document.querySelector("#device-overview").hidden = view !== "device" || Boolean(panel);
+  devicePanels.forEach(item => { item.hidden = view !== "device" || item.dataset.deviceView !== panel; });
+  if (view === "clean") requestAnimationFrame(() => vacuumMap.fit());
+  if (view !== "clean" && remoteSession) toggleRemoteControl();
+  window.scrollTo({ top: 0, behavior: "instant" });
+}
+
+navigationButtons.forEach(button => {
+  button.addEventListener("click", () => navigate(button.dataset.navView));
+});
+document.querySelectorAll("[data-device-panel]").forEach(button => {
+  button.addEventListener("click", () => navigate("device", button.dataset.devicePanel));
+});
+document.querySelectorAll("[data-device-back]").forEach(button => {
+  button.addEventListener("click", () => navigate("device"));
+});
+document.querySelector("#open-map-options").addEventListener("click", () => navigate("device", "map"));
+window.addEventListener("hashchange", renderRoute);
+
 let activeHistory;
 let selectedRooms = [];
 let selectedZone = null;
@@ -1164,6 +1205,13 @@ document.querySelector("#room-clean").addEventListener("click", async () => {
     updateRoomControls();
   }
 });
+const scheduleEditorDialog = document.querySelector("#schedule-editor-dialog");
+document.querySelector("#open-schedule-editor").addEventListener("click", () => {
+  document.querySelector("#schedule-error").textContent = "";
+  scheduleEditorDialog.showModal();
+});
+document.querySelector("#schedule-editor-close").addEventListener("click", () => scheduleEditorDialog.close());
+
 document.querySelector("#schedule-form").addEventListener("submit", async event => {
   event.preventDefault();
   const targetType = document.querySelector("#schedule-target").value;
@@ -1197,6 +1245,7 @@ document.querySelector("#schedule-form").addEventListener("submit", async event 
     document.querySelector("#schedule-name").value = "";
     document.querySelectorAll(".schedule-days input:checked").forEach(input => { input.checked = false; });
     await loadSchedules();
+    scheduleEditorDialog.close();
     showToast("Cleaning schedule added");
   } catch (exception) {
     if (exception.status === 401) showLogin("Your session has expired. Enter the access token again.");
@@ -1466,7 +1515,7 @@ historyDialog.addEventListener("click", event => {
 });
 
 window.addEventListener("resize", () => {
-  if (!document.querySelector("#map-view").hidden) vacuumMap.fit();
+  if (!document.querySelector("#clean-view").hidden && !document.querySelector("#map-view").hidden) vacuumMap.fit();
   if (historyDialog.open) historyMap.fit();
   if (scheduleDialog.open) scheduleMap.fit();
   if (restrictionDialog.open) restrictionMap.fit();
@@ -1533,6 +1582,7 @@ if ("serviceWorker" in navigator) {
   window.addEventListener("load", () => navigator.serviceWorker.register("sw.js"));
 }
 
+renderRoute();
 api("api/session")
   .then(session => {
     if (session.authenticated) {

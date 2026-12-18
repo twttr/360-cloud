@@ -2162,3 +2162,347 @@ p {
     grid-column: 1 / -1;
   }
 }
+
+
+.app-shell {
+  width: 100%;
+}
+
+.app-nav {
+  position: fixed;
+  z-index: 20;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+  padding: 8px 12px max(8px, env(safe-area-inset-bottom));
+  border-top: 1px solid var(--line);
+  background: var(--surface);
+  background: color-mix(in srgb, var(--surface) 94%, transparent);
+  backdrop-filter: blur(18px);
+}
+
+.app-nav button {
+  min-height: 46px;
+  padding: 8px 4px;
+  border: 0;
+  border-radius: 12px;
+  color: var(--muted);
+  background: transparent;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.app-nav button[aria-current="page"] {
+  color: var(--green);
+  background: var(--green-soft);
+}
+
+main {
+  padding-bottom: 100px;
+}
+
+.app-view {
+  min-width: 0;
+}
+
+.view-heading {
+  margin: 4px 4px 24px;
+}
+
+.view-heading h1 {
+  margin-bottom: 7px;
+  font-size: 30px;
+  letter-spacing: -0.04em;
+}
+
+.view-heading > p:last-child {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.hero-card {
+  display: grid;
+  gap: 16px;
+  padding: 20px;
+  border-radius: 22px;
+}
+
+.robot-stage {
+  display: none;
+}
+
+.current-state {
+  text-align: left;
+}
+
+.current-state h2 {
+  margin-bottom: 4px;
+  font-size: 20px;
+}
+
+.current-state p {
+  margin: 0;
+}
+
+.metrics {
+  padding-top: 16px;
+}
+
+.clean-dashboard > .section-block,
+.controls-section {
+  margin-top: 20px;
+}
+
+.map-options-button {
+  width: 100%;
+  min-height: 42px;
+  margin-top: 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  color: var(--green);
+  background: var(--surface);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.remote-disclosure {
+  margin-top: 16px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: var(--surface);
+}
+
+.remote-disclosure summary {
+  padding: 17px;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.remote-disclosure .remote-card {
+  margin: 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+  border-radius: 0 0 18px 18px;
+}
+
+.section-actions {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+
+.section-actions > span {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.section-actions .primary-button {
+  width: auto;
+  min-height: 40px;
+  margin: 0;
+  padding: 10px 14px;
+  font-size: 12px;
+}
+
+.device-overview {
+  display: grid;
+  gap: 12px;
+}
+
+.device-overview button {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 120px;
+  padding: 22px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  color: var(--ink);
+  background: var(--surface);
+  text-align: left;
+  cursor: pointer;
+}
+
+.device-overview strong {
+  font-size: 16px;
+}
+
+.device-overview span {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.device-back {
+  min-height: 40px;
+  margin: 0 0 16px;
+  padding: 8px 0;
+  border: 0;
+  color: var(--green);
+  background: transparent;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.device-map-actions {
+  padding: 18px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: var(--surface);
+}
+
+.device-map-actions .restriction-controls {
+  margin-top: 0;
+}
+
+.device-map-actions .restriction-controls + .restriction-controls {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+
+#schedule-editor-dialog .schedule-form {
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+@media (min-width: 700px) {
+  .hero-card {
+    grid-template-columns: minmax(150px, 0.8fr) minmax(180px, 1fr) minmax(300px, 1.4fr);
+    gap: 22px;
+    align-items: center;
+    padding: 22px 26px;
+  }
+
+  .hero-card .metrics {
+    padding: 0 0 0 20px;
+    border-top: 0;
+    border-left: 1px solid var(--line);
+  }
+
+  .device-overview {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (min-width: 960px) {
+  .topbar {
+    width: min(100% - 48px, 1440px);
+  }
+
+  .app-shell {
+    display: grid;
+    grid-template-columns: 170px minmax(0, 1fr);
+    gap: 28px;
+    width: min(100% - 48px, 1440px);
+    margin: 0 auto;
+  }
+
+  .app-nav {
+    position: sticky;
+    top: 20px;
+    display: flex;
+    flex-direction: column;
+    align-self: start;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    backdrop-filter: none;
+  }
+
+  .app-nav button {
+    min-height: 46px;
+    padding: 11px 15px;
+    text-align: left;
+    font-size: 13px;
+  }
+
+  main {
+    display: block;
+    width: 100%;
+    padding-bottom: 40px;
+  }
+
+  .clean-dashboard {
+    display: grid;
+    grid-template-columns: minmax(0, 1.55fr) minmax(280px, 0.75fr);
+    gap: 24px;
+    align-items: start;
+    margin-top: 24px;
+  }
+
+  .clean-dashboard > .section-block,
+  .controls-section {
+    margin-top: 0;
+  }
+
+  .map-section {
+    position: static;
+  }
+
+  .map-view {
+    height: clamp(480px, calc(100dvh - 245px), 760px);
+    min-height: 480px;
+  }
+
+  .control-button {
+    min-height: 100px;
+  }
+
+  .settings-card {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 36px;
+  }
+
+  .volume-setting,
+  .quiet-hours-form {
+    grid-column: 1 / -1;
+  }
+
+  .consumables-card {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .schedules-section {
+    display: block;
+  }
+
+  .schedule-list,
+  .history-list {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    margin-top: 0;
+  }
+
+  .local-note {
+    margin-top: 24px;
+  }
+}
+
+@media (min-width: 1400px) {
+  .device-overview {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 520px) {
+  .section-heading:has(.section-actions) {
+    align-items: flex-start;
+  }
+
+  .section-actions {
+    flex-direction: column-reverse;
+    align-items: flex-end;
+    gap: 5px;
+  }
+}

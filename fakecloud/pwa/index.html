@@ -46,7 +46,16 @@
       </div>
     </header>
 
-    <main>
+    <div class="app-shell">
+      <nav class="app-nav" aria-label="Main navigation">
+        <button type="button" data-nav-view="clean" aria-current="page">Clean</button>
+        <button type="button" data-nav-view="schedules">Schedules</button>
+        <button type="button" data-nav-view="history">History</button>
+        <button type="button" data-nav-view="device">Device</button>
+      </nav>
+
+      <main>
+        <section id="clean-view" class="app-view" data-view="clean">
       <section class="hero-card">
         <div class="hero-heading">
           <div>
@@ -86,6 +95,7 @@
         </div>
       </section>
 
+      <div class="clean-dashboard">
       <section class="section-block map-section" aria-labelledby="map-title">
         <div class="section-heading">
           <h2 id="map-title">Live map</h2>
@@ -127,15 +137,7 @@
             <button id="room-clean" class="primary-button" type="button" disabled>Clean selected rooms</button>
           </div>
         </div>
-        <div id="room-name-controls" class="restriction-controls" hidden>
-          <button id="edit-room-names" type="button">Edit room names</button>
-          <button id="edit-room-geometry" type="button">Split or merge rooms</button>
-          <button id="open-map-library" type="button">Saved maps & backup</button>
-        </div>
-        <div id="restriction-controls" class="restriction-controls" hidden>
-          <button id="edit-restrictions" type="button">Edit no-go zones & virtual walls</button>
-          <span id="restriction-count"></span>
-        </div>
+        <button id="open-map-options" class="map-options-button" type="button">Map options</button>
       </section>
 
       <section class="section-block controls-section" aria-labelledby="controls-title">
@@ -172,6 +174,8 @@
         <button class="find-button" data-action="find" type="button" disabled>
           <span aria-hidden="true">◎</span> Find my robot
         </button>
+        <details class="remote-disclosure">
+          <summary>Manual remote control</summary>
         <div class="remote-card">
           <div class="remote-heading">
             <div><strong>Manual remote control</strong><span id="remote-status">Remote mode is off</span></div>
@@ -188,12 +192,30 @@
           </div>
           <p id="remote-note">Hold a direction to move. Release to stop. Arrow keys also work.</p>
         </div>
+        </details>
       </section>
+      </div>
+        </section>
 
+        <section id="device-view" class="app-view" data-view="device" hidden>
+          <div class="view-heading">
+            <p class="eyebrow">CONFIGURATION</p>
+            <h1>Device</h1>
+            <p>Preferences, map management, and maintenance.</p>
+          </div>
+          <div id="device-overview" class="device-overview">
+            <button type="button" data-device-panel="general"><strong>General</strong><span>Voice, LED, and quiet hours</span></button>
+            <button type="button" data-device-panel="cleaning"><strong>Cleaning preferences</strong><span>Carpets, walls, and robot behavior</span></button>
+            <button type="button" data-device-panel="map"><strong>Map & rooms</strong><span>Rooms, restrictions, saved maps, and backup</span></button>
+            <button type="button" data-device-panel="maintenance"><strong>Maintenance</strong><span>Consumables and lifetime statistics</span></button>
+          </div>
+
+          <section id="device-general" class="device-panel" data-device-view="general" hidden>
+            <button class="device-back" type="button" data-device-back>← Device</button>
       <section class="section-block settings-section" aria-labelledby="settings-title">
         <div class="section-heading">
-          <h2 id="settings-title">Device settings</h2>
-          <span>Robot preferences</span>
+          <h2 id="settings-title">General</h2>
+          <span>Voice, LED, and quiet hours</span>
         </div>
         <div class="settings-card">
           <div class="volume-setting">
@@ -211,6 +233,28 @@
             <button class="setting-toggle" type="button" data-setting="led"
                     aria-label="Robot LED" aria-pressed="false" disabled>Off</button>
           </div>
+          <form id="quiet-hours-form" class="quiet-hours-form">
+            <div class="setting-heading"><strong>Do not disturb</strong><span>Daily quiet hours</span></div>
+            <label class="quiet-enabled"><input id="quiet-enabled" type="checkbox"><span>Enable quiet hours</span></label>
+            <div class="quiet-time-row">
+              <label><span>From</span><input id="quiet-start" type="time" value="22:00" required></label>
+              <label><span>Until</span><input id="quiet-end" type="time" value="08:00" required></label>
+              <button id="quiet-save" type="submit" disabled>Save</button>
+            </div>
+            <p id="quiet-hours-error" class="form-error" role="alert"></p>
+          </form>
+        </div>
+      </section>
+          </section>
+
+          <section id="device-cleaning" class="device-panel" data-device-view="cleaning" hidden>
+            <button class="device-back" type="button" data-device-back>← Device</button>
+            <section class="section-block settings-section" aria-labelledby="cleaning-settings-title">
+              <div class="section-heading">
+                <h2 id="cleaning-settings-title">Cleaning preferences</h2>
+                <span>Robot behavior</span>
+              </div>
+              <div class="settings-card">
           <div class="setting-row">
             <div><strong>Carpet boost</strong><span>Increase suction on carpets</span></div>
             <button class="setting-toggle" type="button" data-setting="carpetBoost"
@@ -261,19 +305,31 @@
             <button class="setting-toggle" type="button" data-setting="roomMaterial"
                     aria-label="Room material settings" aria-pressed="false" disabled>Off</button>
           </div>
-          <form id="quiet-hours-form" class="quiet-hours-form">
-            <div class="setting-heading"><strong>Do not disturb</strong><span>Daily quiet hours</span></div>
-            <label class="quiet-enabled"><input id="quiet-enabled" type="checkbox"><span>Enable quiet hours</span></label>
-            <div class="quiet-time-row">
-              <label><span>From</span><input id="quiet-start" type="time" value="22:00" required></label>
-              <label><span>Until</span><input id="quiet-end" type="time" value="08:00" required></label>
-              <button id="quiet-save" type="submit" disabled>Save</button>
-            </div>
-            <p id="quiet-hours-error" class="form-error" role="alert"></p>
-          </form>
         </div>
       </section>
+          </section>
 
+          <section id="device-map" class="device-panel" data-device-view="map" hidden>
+            <button class="device-back" type="button" data-device-back>← Device</button>
+            <div class="section-heading">
+              <h2>Map & rooms</h2>
+              <span>Current map</span>
+            </div>
+            <div class="device-map-actions">
+              <div id="room-name-controls" class="restriction-controls" hidden>
+                <button id="edit-room-names" type="button">Edit room names</button>
+                <button id="edit-room-geometry" type="button">Split or merge rooms</button>
+                <button id="open-map-library" type="button">Saved maps & backup</button>
+              </div>
+              <div id="restriction-controls" class="restriction-controls" hidden>
+                <button id="edit-restrictions" type="button">Edit no-go zones & virtual walls</button>
+                <span id="restriction-count"></span>
+              </div>
+            </div>
+          </section>
+
+          <section id="device-maintenance" class="device-panel" data-device-view="maintenance" hidden>
+            <button class="device-back" type="button" data-device-back>← Device</button>
       <section class="section-block consumables-section" aria-labelledby="consumables-title">
         <div class="section-heading">
           <h2 id="consumables-title">Consumables</h2>
@@ -311,12 +367,23 @@
         <div><span>Total area</span><strong id="total-area">—</strong></div>
         <div><span>Total time</span><strong id="total-time">—</strong></div>
       </section>
+          </section>
+        </section>
 
+        <section id="schedules-view" class="app-view" data-view="schedules" hidden>
       <section class="section-block schedules-section" aria-labelledby="schedules-title">
         <div class="section-heading">
           <h2 id="schedules-title">Cleaning schedules</h2>
-          <span id="schedule-timezone"></span>
+          <div class="section-actions">
+            <span id="schedule-timezone"></span>
+            <button id="open-schedule-editor" class="primary-button" type="button">Add schedule</button>
+          </div>
         </div>
+        <dialog id="schedule-editor-dialog" class="history-dialog" aria-labelledby="schedule-editor-title">
+          <div class="history-dialog-heading">
+            <div><p class="eyebrow">AUTOMATION</p><h2 id="schedule-editor-title">Add cleaning schedule</h2></div>
+            <button id="schedule-editor-close" class="history-close" type="button" aria-label="Close schedule editor">×</button>
+          </div>
         <form id="schedule-form" class="schedule-form">
           <label>
             <span>Name (optional)</span>
@@ -368,10 +435,13 @@
           <p id="schedule-error" class="form-error" role="alert"></p>
           <button id="schedule-add" class="primary-button" type="submit">Add schedule</button>
         </form>
+        </dialog>
         <div id="schedule-list" class="schedule-list"></div>
         <p id="schedule-empty" class="history-empty">No cleaning schedules yet.</p>
       </section>
+        </section>
 
+        <section id="history-view" class="app-view" data-view="history" hidden>
       <section class="section-block history-section" aria-labelledby="history-title">
         <div class="section-heading">
           <h2 id="history-title">Cleaning history</h2>
@@ -380,8 +450,10 @@
         <div id="history-list" class="history-list"></div>
         <p id="history-empty" class="history-empty">Completed cleaning runs will appear here.</p>
       </section>
+        </section>
       <p class="local-note">Controlled by your local cloud. Live updates arrive automatically.</p>
-    </main>
+      </main>
+    </div>
   </div>
 
   <dialog id="room-name-dialog" class="history-dialog room-name-dialog" aria-labelledby="room-name-dialog-title">
