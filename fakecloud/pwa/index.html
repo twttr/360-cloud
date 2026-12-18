@@ -99,6 +99,20 @@
           </div>
         </div>
         <p id="map-note" class="map-note" aria-live="polite"></p>
+        <div id="room-controls" class="room-controls" hidden>
+          <button id="room-select-toggle" class="room-select-toggle" type="button" aria-pressed="false">Select rooms</button>
+          <div id="room-selection" class="room-selection" hidden>
+            <div class="room-selection-heading">
+              <div>
+                <strong>Cleaning order</strong>
+                <span id="room-selection-note">Tap rooms on the map or below</span>
+              </div>
+              <button id="room-clear" class="text-button" type="button" disabled>Clear</button>
+            </div>
+            <div id="room-list" class="room-list" aria-label="Rooms"></div>
+            <button id="room-clean" class="primary-button" type="button" disabled>Clean selected rooms</button>
+          </div>
+        </div>
       </section>
 
       <section class="section-block" aria-labelledby="controls-title">

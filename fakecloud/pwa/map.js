@@ -1,11 +1,14 @@
 class VacuumMap {
-  constructor(canvas) {
+  constructor(canvas, onRoomTap) {
     this.canvas = canvas;
     this.context = canvas.getContext("2d");
     this.scale = 1;
     this.offsetX = 0;
     this.offsetY = 0;
     this.pointers = new Map();
+    this.selectedRooms = [];
+    this.selectionMode = false;
+    this.onRoomTap = onRoomTap;
     this.bindGestures();
   }
 
@@ -17,8 +20,71 @@ class VacuumMap {
     this.xMin = Number(document.x_min) || 0;
     this.yMin = Number(document.y_min) || 0;
     this.cells = this.decode(document.map);
+    this.rooms = this.prepareRooms(document.smartArea?.value);
     this.image = this.makeImage();
     this.fit();
+  }
+
+  prepareRooms(rooms) {
+    if (!Array.isArray(rooms)) return [];
+    return rooms.filter(room => Number.isInteger(room.id)
+      && Array.isArray(room.vertexs || room.vertices)
+      && (room.vertexs || room.vertices).length >= 3).map(room => {
+      const vertices = room.vertexs || room.vertices;
+      let area = 0;
+      let x = 0;
+      let y = 0;
+      vertices.forEach((vertex, index) => {
+        const next = vertices[(index + 1) % vertices.length];
+        const cross = vertex[0] * next[1] - next[0] * vertex[1];
+        area += cross;
+        x += (vertex[0] + next[0]) * cross;
+        y += (vertex[1] + next[1]) * cross;
+      });
+      const divisor = Math.abs(area) > 1 ? 3 * area : 2 * vertices.length;
+      if (Math.abs(area) <= 1) {
+        x = vertices.reduce((sum, vertex) => sum + vertex[0], 0);
+        y = vertices.reduce((sum, vertex) => sum + vertex[1], 0);
+      }
+      let name = `Room ${room.id + 1}`;
+      try {
+        const binary = atob(room.name || "");
+        const bytes = Uint8Array.from(binary, character => character.charCodeAt(0));
+        name = new TextDecoder().decode(bytes).trim() || name;
+      } catch {}
+      return { id: room.id, name: name.slice(0, 60), vertices, center: [x / divisor, y / divisor] };
+    });
+  }
+
+  getRooms() {
+    return this.rooms.map(({ id, name }) => ({ id, name }));
+  }
+
+  setRoomSelection(roomIds, selectionMode) {
+    this.selectedRooms = roomIds;
+    this.selectionMode = selectionMode;
+    this.canvas.setAttribute("aria-label", selectionMode
+      ? "Select rooms in cleaning order by tapping the map."
+      : "Vacuum map with room names and live robot position. Drag to pan, pinch or scroll to zoom.");
+    this.draw(this.status);
+  }
+
+  roomAt(clientX, clientY) {
+    const bounds = this.canvas.getBoundingClientRect();
+    const ratio = window.devicePixelRatio || 1;
+    const x = (clientX - bounds.left) * ratio;
+    const y = (clientY - bounds.top) * ratio;
+    return this.rooms.find(room => {
+      let inside = false;
+      const points = room.vertices.map(vertex => this.point(vertex));
+      for (let index = 0, previous = points.length - 1; index < points.length; previous = index++) {
+        const a = points[index];
+        const b = points[previous];
+        if ((a.y > y) !== (b.y > y)
+            && x < (b.x - a.x) * (y - a.y) / (b.y - a.y) + a.x) inside = !inside;
+      }
+      return inside;
+    });
   }
 
   decode(encoded) {
@@ -214,6 +280,31 @@ class VacuumMap {
     context.restore();
   }
 
+  drawRoomLabels() {
+    const context = this.context;
+    const ratio = window.devicePixelRatio || 1;
+    const fontSize = Math.max(11, Math.min(15, this.canvas.width / 42)) * ratio;
+    context.font = `600 ${fontSize}px -apple-system, BlinkMacSystemFont, sans-serif`;
+    context.textAlign = "center";
+    context.textBaseline = "middle";
+    this.rooms.forEach(room => {
+      const center = this.point(room.center);
+      const order = this.selectedRooms.indexOf(room.id);
+      const label = order >= 0 ? `${order + 1} · ${room.name}` : room.name;
+      const width = context.measureText(label).width + 18 * ratio;
+      const height = 27 * ratio;
+      context.fillStyle = order >= 0 ? "rgba(39, 103, 73, 0.94)" : "rgba(255, 255, 255, 0.84)";
+      context.strokeStyle = order >= 0 ? "#276749" : "rgba(65, 85, 72, 0.2)";
+      context.lineWidth = ratio;
+      context.beginPath();
+      context.roundRect(center.x - width / 2, center.y - height / 2, width, height, height / 2);
+      context.fill();
+      context.stroke();
+      context.fillStyle = order >= 0 ? "#ffffff" : "#34483b";
+      context.fillText(label, center.x, center.y + ratio * 0.5);
+    });
+  }
+
   draw(status = {}) {
     if (!this.image) return;
     const context = this.context;
@@ -221,6 +312,7 @@ class VacuumMap {
     context.imageSmoothingEnabled = false;
     context.drawImage(this.image, this.offsetX, this.offsetY,
       this.width * this.scale, this.height * this.scale);
+    this.drawRoomLabels();
     const charger = this.point(this.document.chargeHandlePos);
     this.drawMarker(charger, "#64736a");
     const robot = this.point(status.pos);
@@ -243,13 +335,20 @@ class VacuumMap {
   bindGestures() {
     this.canvas.addEventListener("pointerdown", event => {
       this.canvas.setPointerCapture(event.pointerId);
-      this.pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+      this.pointers.set(event.pointerId, {
+        x: event.clientX, y: event.clientY, startX: event.clientX, startY: event.clientY
+      });
+      if (this.pointers.size > 1) this.moved = true;
+      else this.moved = false;
       this.gesture = null;
     });
     this.canvas.addEventListener("pointermove", event => {
       if (!this.pointers.has(event.pointerId)) return;
       const previous = this.pointers.get(event.pointerId);
-      this.pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+      if (Math.hypot(event.clientX - previous.startX, event.clientY - previous.startY) > 6) {
+        this.moved = true;
+      }
+      this.pointers.set(event.pointerId, { ...previous, x: event.clientX, y: event.clientY });
       const points = [...this.pointers.values()];
       if (points.length === 1) {
         const ratio = window.devicePixelRatio || 1;
@@ -274,8 +373,14 @@ class VacuumMap {
       this.gesture = { distance, center };
     });
     const release = event => {
+      const wasTap = event.type === "pointerup" && !this.moved && !this.gesture
+        && this.pointers.size === 1;
       this.pointers.delete(event.pointerId);
       this.gesture = null;
+      if (wasTap && this.selectionMode) {
+        const room = this.roomAt(event.clientX, event.clientY);
+        if (room && this.onRoomTap) this.onRoomTap(room.id);
+      }
     };
     this.canvas.addEventListener("pointerup", release);
     this.canvas.addEventListener("pointercancel", release);

@@ -6,7 +6,9 @@ const commandButtons = [...document.querySelectorAll("[data-action]")];
 const connectionNote = document.querySelector("#connection-note");
 const toast = document.querySelector("#toast");
 const lifetimes = { mainBrush: 300, sideBrush: 200, filter: 150 };
-const vacuumMap = new VacuumMap(document.querySelector("#map-canvas"));
+const vacuumMap = new VacuumMap(document.querySelector("#map-canvas"), toggleRoom);
+let selectedRooms = [];
+let roomSelectionMode = false;
 let eventSource;
 let toastTimer;
 let latestSnapshot;
@@ -121,6 +123,55 @@ function updateConsumables(consumables) {
   });
 }
 
+function updateRoomControls() {
+  const rooms = vacuumMap.getRooms();
+  const available = new Set(rooms.map(room => room.id));
+  selectedRooms = selectedRooms.filter(id => available.has(id));
+  document.querySelector("#room-controls").hidden = rooms.length === 0;
+  document.querySelector("#room-selection").hidden = !roomSelectionMode;
+  const toggle = document.querySelector("#room-select-toggle");
+  toggle.textContent = roomSelectionMode ? "Done" : "Select rooms";
+  toggle.setAttribute("aria-pressed", String(roomSelectionMode));
+  document.querySelector("#room-clear").disabled = selectedRooms.length === 0;
+  const roomList = document.querySelector("#room-list");
+  roomList.replaceChildren();
+  rooms.forEach(room => {
+    const order = selectedRooms.indexOf(room.id);
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "room-chip";
+    button.classList.toggle("selected", order >= 0);
+    button.setAttribute("aria-pressed", String(order >= 0));
+    button.setAttribute("aria-label", order >= 0
+      ? `${room.name}, cleaning position ${order + 1}. Tap to deselect.`
+      : `${room.name}. Tap to select.`);
+    const badge = document.createElement("span");
+    badge.textContent = order >= 0 ? String(order + 1) : "";
+    const name = document.createElement("span");
+    name.textContent = room.name;
+    button.append(badge, name);
+    button.addEventListener("click", () => toggleRoom(room.id));
+    roomList.append(button);
+  });
+  const cleanButton = document.querySelector("#room-clean");
+  cleanButton.textContent = selectedRooms.length
+    ? `Clean ${selectedRooms.length} room${selectedRooms.length === 1 ? "" : "s"}`
+    : "Clean selected rooms";
+  cleanButton.disabled = !latestSnapshot?.online || commandPending || selectedRooms.length === 0;
+  vacuumMap.setRoomSelection(selectedRooms, roomSelectionMode);
+  document.querySelector("#map-note").textContent = roomSelectionMode
+    ? "Tap rooms in the order you want them cleaned"
+    : "Drag to pan · Pinch or scroll to zoom";
+}
+
+function toggleRoom(roomId) {
+  if (!roomSelectionMode) return;
+  const index = selectedRooms.indexOf(roomId);
+  if (index >= 0) selectedRooms.splice(index, 1);
+  else selectedRooms.push(roomId);
+  updateRoomControls();
+}
+
 async function loadMap() {
   if (mapLoading) return;
   mapLoading = true;
@@ -138,6 +189,7 @@ async function loadMap() {
     vacuumMap.updateStatus(latestSnapshot?.status);
     loadedMapAt = latestSnapshot?.mapUpdatedAt || Date.now();
     note.textContent = "Drag to pan · Pinch or scroll to zoom";
+    updateRoomControls();
   } catch (error) {
     if (error.status === 401) {
       showLogin("Your session has expired. Enter the access token again.");
@@ -176,6 +228,7 @@ function render(snapshot) {
   commandButtons.forEach(button => {
     button.disabled = !online || commandPending;
   });
+  document.querySelector("#room-clean").disabled = !online || commandPending || selectedRooms.length === 0;
 }
 
 async function refresh() {
@@ -213,6 +266,36 @@ document.querySelector("#map-refresh").addEventListener("click", loadMap);
 document.querySelector("#map-zoom-in").addEventListener("click", () => vacuumMap.zoom(1.25));
 document.querySelector("#map-zoom-out").addEventListener("click", () => vacuumMap.zoom(0.8));
 document.querySelector("#map-fit").addEventListener("click", () => vacuumMap.fit());
+document.querySelector("#room-select-toggle").addEventListener("click", () => {
+  roomSelectionMode = !roomSelectionMode;
+  updateRoomControls();
+});
+document.querySelector("#room-clear").addEventListener("click", () => {
+  selectedRooms = [];
+  updateRoomControls();
+});
+document.querySelector("#room-clean").addEventListener("click", async () => {
+  if (!selectedRooms.length) return;
+  const roomCount = selectedRooms.length;
+  commandPending = true;
+  document.querySelector("#room-clean").disabled = true;
+  try {
+    await api("api/clean-rooms", {
+      method: "POST",
+      body: JSON.stringify({ roomIds: selectedRooms })
+    });
+    showToast(`Cleaning ${roomCount} room${roomCount === 1 ? "" : "s"} requested`);
+    roomSelectionMode = false;
+    selectedRooms = [];
+  } catch (error) {
+    if (error.status === 401) showLogin("Your session has expired. Enter the access token again.");
+    else showToast(error.message);
+  } finally {
+    commandPending = false;
+    if (latestSnapshot) render(latestSnapshot);
+    updateRoomControls();
+  }
+});
 window.addEventListener("resize", () => {
   if (!document.querySelector("#map-view").hidden) vacuumMap.fit();
 });

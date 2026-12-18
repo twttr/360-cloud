@@ -451,6 +451,107 @@ p {
   line-height: 1.5;
 }
 
+.room-controls {
+  margin-top: 15px;
+}
+
+.room-select-toggle {
+  width: 100%;
+  padding: 13px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  color: var(--green);
+  background: var(--surface);
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.room-select-toggle[aria-pressed="true"] {
+  border-color: #b7d1bf;
+  background: var(--green-soft);
+}
+
+.room-selection {
+  margin-top: 12px;
+  padding: 18px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: var(--surface);
+}
+
+.room-selection-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.room-selection-heading strong,
+.room-selection-heading span {
+  display: block;
+}
+
+.room-selection-heading strong {
+  font-size: 14px;
+}
+
+.room-selection-heading span {
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.room-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.room-chip {
+  display: inline-flex;
+  gap: 7px;
+  align-items: center;
+  min-height: 40px;
+  padding: 8px 13px;
+  border: 1px solid var(--line);
+  border-radius: 22px;
+  color: var(--ink);
+  background: #fafbfa;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.room-chip > span:first-child {
+  display: grid;
+  width: 19px;
+  height: 19px;
+  place-items: center;
+  border-radius: 50%;
+  color: var(--green);
+  background: var(--green-soft);
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.room-chip > span:first-child:empty {
+  display: none;
+}
+
+.room-chip.selected {
+  border-color: var(--green);
+  color: var(--green);
+  background: var(--green-soft);
+  font-weight: 700;
+}
+
+.room-chip:disabled,
+#room-clean:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 .controls-grid {
   display: grid;
   grid-template-columns: repeat(3, 1fr);

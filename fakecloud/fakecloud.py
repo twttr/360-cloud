@@ -38,6 +38,7 @@ Static env: HTTP_PORT(18080) TLS_PORT(18443, 0=off) FAKE_IP CERT KEY
 CERT_LE KEY_LE (default /tmp/ts_cert/...) INJECT_FILE PUSHKEY_FILE LOGDIR
 """
 
+import copy
 import datetime
 import json
 import os
@@ -515,6 +516,34 @@ def pwa_publish():
                 pass
 
 
+def prepare_room_cleaning(room_ids):
+    if (not isinstance(room_ids, list) or not room_ids or len(room_ids) > 64
+            or any(not isinstance(room_id, int) or isinstance(room_id, bool)
+                   for room_id in room_ids)
+            or len(set(room_ids)) != len(room_ids)):
+        raise ValueError("Choose one or more distinct rooms")
+    try:
+        with open(MAP_FILE) as f:
+            document = json.load(f)
+    except (FileNotFoundError, ValueError):
+        raise ValueError("Map is not available yet")
+    smart_area = document.get("smartArea")
+    rooms = smart_area.get("value") if isinstance(smart_area, dict) else None
+    if not isinstance(rooms, list) or not rooms:
+        raise ValueError("This map has no selectable rooms")
+    available = {room.get("id") for room in rooms
+                 if isinstance(room, dict) and isinstance(room.get("id"), int)}
+    if any(room_id not in available for room_id in room_ids):
+        raise ValueError("Selected rooms are not on the current map")
+    clean_id = document.get("cleanId") or document.get("cleanId2")
+    if not clean_id:
+        raise ValueError("The current map has no cleaning ID")
+    area_setting = copy.deepcopy(smart_area)
+    area_setting["activeIds"] = room_ids
+    area_setting["autoOrder"] = False
+    return str(clean_id), area_setting
+
+
 def pwa_authenticated(headers):
     if len(PWA_TOKEN) < 16:
         return False
@@ -630,6 +659,19 @@ def pwa_handle_http(conn, method, path, headers, body, peer):
             if not send_robot_command(info_type, data, usid="pwa", taskid=taskid):
                 return json_response(503, {"error": "Command could not be sent"})
             return json_response(202, {"accepted": True, "taskid": taskid})
+        if clean_path == "/pwa/api/clean-rooms" and method == "POST":
+            try:
+                room_ids = json.loads(body or b"{}").get("roomIds")
+                clean_id, area_setting = prepare_room_cleaning(room_ids)
+            except (ValueError, AttributeError) as error:
+                return json_response(400, {"error": str(error) or "Invalid room selection"})
+            if not ROBOT_PUSH.get("conn"):
+                return json_response(409, {"error": "Robot is offline"})
+            taskid = secrets.token_hex(8)
+            if not send_robot_command("26100", area_setting, usid="pwa", taskid=taskid):
+                return json_response(503, {"error": "Command could not be sent"})
+            log(f"   PWA room cleaning requested: cleanId={clean_id} rooms={room_ids}")
+            return json_response(202, {"accepted": True, "taskid": taskid, "roomIds": room_ids})
         return json_response(404, {"error": "Not found"})
     if method not in ("GET", "HEAD"):
         return json_response(405, {"error": "Method not allowed"})
@@ -907,6 +949,16 @@ def fake_response(method, path, headers, body, c, local_ip=""):
             return 200, "application/json", jbody(0, {"taskid": taskid})
         ok = send_robot_command(it, data, usid=app_sid or "app", taskid=taskid)
         log(f"   app cmd/send infoType={it} -> {'sent' if ok else 'FAILED'}")
+        return 200, "application/json", jbody(0 if ok else 212,
+                                              {"taskid": taskid},
+                                              "Succeeded" if ok else "Kehrroboter ist offline")
+    if path.startswith("/clean/record/setAreaAndCleaning"):
+        taskid = params.get("taskid", [""])[0] or secrets.token_hex(8)
+        area_setting = params.get("areaSetting", [""])[0]
+        if not ROBOT_PUSH.get("conn"):
+            return 200, "application/json", jbody(212, {"taskid": taskid}, "Kehrroboter ist offline")
+        ok = send_robot_command("26100", area_setting, usid="app", taskid=taskid)
+        log(f"   app room cleaning: cleanId={params.get('cleanId', [''])[0]} -> {'sent' if ok else 'FAILED'}")
         return 200, "application/json", jbody(0 if ok else 212,
                                               {"taskid": taskid},
                                               "Succeeded" if ok else "Kehrroboter ist offline")
