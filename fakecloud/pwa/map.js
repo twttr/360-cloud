@@ -1,0 +1,253 @@
+class VacuumMap {
+  constructor(canvas) {
+    this.canvas = canvas;
+    this.context = canvas.getContext("2d");
+    this.scale = 1;
+    this.offsetX = 0;
+    this.offsetY = 0;
+    this.pointers = new Map();
+    this.bindGestures();
+  }
+
+  setData(document) {
+    this.document = document;
+    this.width = Number(document.width);
+    this.height = Number(document.height);
+    this.resolution = Number(document.resolution) || 0.05;
+    this.xMin = Number(document.x_min) || 0;
+    this.yMin = Number(document.y_min) || 0;
+    this.cells = this.decode(document.map);
+    this.image = this.makeImage();
+    this.fit();
+  }
+
+  decode(encoded) {
+    if (!Number.isInteger(this.width) || !Number.isInteger(this.height)
+        || this.width < 1 || this.height < 1 || this.width * this.height > 16777216) {
+      throw new Error("Invalid map dimensions");
+    }
+    const binary = atob(String(encoded).replace(/ /g, "+"));
+    const input = Uint8Array.from(binary, character => character.charCodeAt(0));
+    const output = new Uint8Array(this.width * this.height);
+    let source = 0;
+    let target = 0;
+    const extendedLength = () => {
+      let length = 0;
+      let value;
+      do {
+        if (source >= input.length) throw new Error("Truncated map data");
+        value = input[source++];
+        length += value;
+      } while (value === 255);
+      return length;
+    };
+    while (source < input.length) {
+      const token = input[source++];
+      let literals = token >> 4;
+      if (literals === 15) literals += extendedLength();
+      if (source + literals > input.length || target + literals > output.length) {
+        throw new Error("Invalid map data");
+      }
+      output.set(input.subarray(source, source + literals), target);
+      source += literals;
+      target += literals;
+      if (source === input.length) break;
+      if (source + 2 > input.length) throw new Error("Truncated map offset");
+      const offset = input[source] | input[source + 1] << 8;
+      source += 2;
+      if (!offset || offset > target) throw new Error("Invalid map offset");
+      let matches = (token & 15) + 4;
+      if ((token & 15) === 15) matches += extendedLength();
+      if (target + matches > output.length) throw new Error("Map data exceeds its dimensions");
+      for (let index = 0; index < matches; index++, target++) {
+        output[target] = output[target - offset];
+      }
+    }
+    if (target !== output.length) throw new Error("Incomplete map data");
+    return output;
+  }
+
+  makeImage() {
+    const image = document.createElement("canvas");
+    image.width = this.width;
+    image.height = this.height;
+    const context = image.getContext("2d");
+    const pixels = context.createImageData(this.width, this.height);
+    const palette = [
+      [245, 247, 242], [223, 234, 218], [218, 231, 237], [239, 227, 207],
+      [226, 220, 235], [220, 235, 230], [237, 220, 221], [231, 233, 215]
+    ];
+    let left = this.width;
+    let top = this.height;
+    let right = -1;
+    let bottom = -1;
+    this.cells.forEach((cell, index) => {
+      const x = index % this.width;
+      const y = Math.floor(index / this.width);
+      let color;
+      if (cell === 127) {
+        return;
+      }
+      if (cell === 0) {
+        color = [132, 147, 136];
+      } else if (cell === 255) {
+        color = palette[0];
+      } else {
+        color = palette[cell % (palette.length - 1) + 1];
+      }
+      const offset = index * 4;
+      pixels.data[offset] = color[0];
+      pixels.data[offset + 1] = color[1];
+      pixels.data[offset + 2] = color[2];
+      pixels.data[offset + 3] = 255;
+      left = Math.min(left, x);
+      right = Math.max(right, x);
+      top = Math.min(top, y);
+      bottom = Math.max(bottom, y);
+    });
+    context.putImageData(pixels, 0, 0);
+    if (right < left) throw new Error("The map is empty");
+    const padding = 3;
+    this.bounds = {
+      left: Math.max(0, left - padding),
+      top: Math.max(0, top - padding),
+      right: Math.min(this.width - 1, right + padding),
+      bottom: Math.min(this.height - 1, bottom + padding)
+    };
+    return image;
+  }
+
+  resize() {
+    const bounds = this.canvas.getBoundingClientRect();
+    const ratio = window.devicePixelRatio || 1;
+    const width = Math.max(1, Math.round(bounds.width * ratio));
+    const height = Math.max(1, Math.round(bounds.height * ratio));
+    const changed = this.canvas.width !== width || this.canvas.height !== height;
+    this.canvas.width = width;
+    this.canvas.height = height;
+    return changed;
+  }
+
+  fit() {
+    if (!this.image) return;
+    this.resize();
+    const width = this.bounds.right - this.bounds.left + 1;
+    const height = this.bounds.bottom - this.bounds.top + 1;
+    this.scale = Math.min(this.canvas.width / width, this.canvas.height / height) * 0.94;
+    this.offsetX = (this.canvas.width - width * this.scale) / 2 - this.bounds.left * this.scale;
+    this.offsetY = (this.canvas.height - height * this.scale) / 2 - this.bounds.top * this.scale;
+    this.draw();
+  }
+
+  point(position) {
+    if (!Array.isArray(position) || position.length < 2) return null;
+    const x = Number(position[0]);
+    const y = Number(position[1]);
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+    return {
+      x: (x / 1000 - this.xMin) / this.resolution * this.scale + this.offsetX,
+      y: (y / 1000 - this.yMin) / this.resolution * this.scale + this.offsetY
+    };
+  }
+
+  drawMarker(point, color, angle) {
+    if (!point) return;
+    const context = this.context;
+    const radius = Math.max(8, Math.min(14, this.canvas.width / 35));
+    context.save();
+    context.translate(point.x, point.y);
+    context.fillStyle = color;
+    context.strokeStyle = "#ffffff";
+    context.lineWidth = Math.max(2, radius / 5);
+    context.beginPath();
+    context.arc(0, 0, radius, 0, Math.PI * 2);
+    context.fill();
+    context.stroke();
+    if (Number.isFinite(angle)) {
+      context.rotate(angle);
+      context.fillStyle = "#ffffff";
+      context.beginPath();
+      context.moveTo(radius * 0.7, 0);
+      context.lineTo(-radius * 0.25, -radius * 0.42);
+      context.lineTo(-radius * 0.25, radius * 0.42);
+      context.closePath();
+      context.fill();
+    }
+    context.restore();
+  }
+
+  draw(status = {}) {
+    if (!this.image) return;
+    const context = this.context;
+    context.clearRect(0, 0, this.canvas.width, this.canvas.height);
+    context.imageSmoothingEnabled = false;
+    context.drawImage(this.image, this.offsetX, this.offsetY,
+      this.width * this.scale, this.height * this.scale);
+    const charger = this.point(this.document.chargeHandlePos);
+    this.drawMarker(charger, "#64736a");
+    const robot = this.point(status.pos);
+    this.drawMarker(robot, "#276749", -Number(status.phi) / 1000);
+  }
+
+  zoom(factor, x = this.canvas.width / 2, y = this.canvas.height / 2) {
+    const previous = this.scale;
+    this.scale = Math.max(0.25, Math.min(80, this.scale * factor));
+    this.offsetX = x - (x - this.offsetX) * this.scale / previous;
+    this.offsetY = y - (y - this.offsetY) * this.scale / previous;
+    this.draw(this.status);
+  }
+
+  updateStatus(status) {
+    this.status = status || {};
+    this.draw(this.status);
+  }
+
+  bindGestures() {
+    this.canvas.addEventListener("pointerdown", event => {
+      this.canvas.setPointerCapture(event.pointerId);
+      this.pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+      this.gesture = null;
+    });
+    this.canvas.addEventListener("pointermove", event => {
+      if (!this.pointers.has(event.pointerId)) return;
+      const previous = this.pointers.get(event.pointerId);
+      this.pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+      const points = [...this.pointers.values()];
+      if (points.length === 1) {
+        const ratio = window.devicePixelRatio || 1;
+        this.offsetX += (event.clientX - previous.x) * ratio;
+        this.offsetY += (event.clientY - previous.y) * ratio;
+        this.draw(this.status);
+        return;
+      }
+      const distance = Math.hypot(points[0].x - points[1].x, points[0].y - points[1].y);
+      const center = {
+        x: (points[0].x + points[1].x) / 2,
+        y: (points[0].y + points[1].y) / 2
+      };
+      if (this.gesture) {
+        const bounds = this.canvas.getBoundingClientRect();
+        const ratio = window.devicePixelRatio || 1;
+        this.offsetX += (center.x - this.gesture.center.x) * ratio;
+        this.offsetY += (center.y - this.gesture.center.y) * ratio;
+        this.zoom(distance / this.gesture.distance,
+          (center.x - bounds.left) * ratio, (center.y - bounds.top) * ratio);
+      }
+      this.gesture = { distance, center };
+    });
+    const release = event => {
+      this.pointers.delete(event.pointerId);
+      this.gesture = null;
+    };
+    this.canvas.addEventListener("pointerup", release);
+    this.canvas.addEventListener("pointercancel", release);
+    this.canvas.addEventListener("wheel", event => {
+      event.preventDefault();
+      const bounds = this.canvas.getBoundingClientRect();
+      const ratio = window.devicePixelRatio || 1;
+      this.zoom(event.deltaY < 0 ? 1.15 : 1 / 1.15,
+        (event.clientX - bounds.left) * ratio, (event.clientY - bounds.top) * ratio);
+    }, { passive: false });
+    this.canvas.addEventListener("dblclick", () => this.fit());
+  }
+}

@@ -66,6 +66,7 @@ DATA_DIR = os.environ.get("DATA_DIR", D)
 os.makedirs(DATA_DIR, exist_ok=True)
 PUSHKEY_FILE = os.environ.get("PUSHKEY_FILE", os.path.join(DATA_DIR, "pushkey.txt"))
 STATE_FILE = os.path.join(DATA_DIR, "state.json")
+MAP_FILE = os.path.join(DATA_DIR, "map.json")
 LOGDIR = os.environ.get("LOGDIR", os.path.join(DATA_DIR, "fc_logs"))
 CONFIG_FILE = os.environ.get("CONFIG_FILE", "/tmp/fakecloud_config.json")
 ROBOT_SN = os.environ.get("ROBOT_SN", "")
@@ -425,7 +426,7 @@ def aes_encrypt_b64(pushkey, plaintext):
 # ------------------------------------------------------------- state
 
 STATE = {"sid": None, "pushkey": None, "app_pushkey": None,
-         "last_status": None, "last_map_meta": None}
+         "last_status": None, "last_map_meta": None, "map_requested_at": 0}
 APP_PUSH_CLIENTS = []          # sockets of app push connections (product 60009)
 APP_PUSH_LOCK = threading.Lock()
 ROBOT_PUSH = {"conn": None, "lock": threading.Lock(), "seq": {"seq": 0x5A61111111111111}}
@@ -473,6 +474,7 @@ PWA_STATIC = {
     "": ("index.html", "text/html; charset=utf-8"),
     "index.html": ("index.html", "text/html; charset=utf-8"),
     "app.js": ("app.js", "text/javascript; charset=utf-8"),
+    "map.js": ("map.js", "text/javascript; charset=utf-8"),
     "styles.css": ("styles.css", "text/css; charset=utf-8"),
     "manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json"),
     "sw.js": ("sw.js", "text/javascript; charset=utf-8"),
@@ -493,6 +495,7 @@ def pwa_snapshot():
         "status": STATE.get("last_status") or {},
         "consumables": STATE.get("material_status") or {},
         "updatedAt": STATE.get("last_status_at"),
+        "mapUpdatedAt": STATE.get("map_updated_at"),
         "serverTime": int(time.time() * 1000),
     }
 
@@ -601,6 +604,16 @@ def pwa_handle_http(conn, method, path, headers, body, peer):
             return json_response(405, {"error": "Method not allowed"})
         if not pwa_authenticated(headers):
             return json_response(401, {"error": "Authentication required"})
+        if clean_path == "/pwa/api/map" and method in ("GET", "HEAD"):
+            if (time.time() - STATE.get("map_requested_at", 0) >= 30
+                    and ROBOT_PUSH.get("conn")):
+                STATE["map_requested_at"] = time.time()
+                send_robot_command("20002", {}, usid="pwa")
+            try:
+                with open(MAP_FILE, "rb") as f:
+                    return respond(200, "application/json; charset=utf-8", f.read())
+            except FileNotFoundError:
+                return json_response(404, {"error": "Map is not available yet"})
         if clean_path == "/pwa/api/status" and method in ("GET", "HEAD"):
             if not STATE.get("material_status") and ROBOT_PUSH.get("conn"):
                 send_robot_command("21015", {}, usid="pwa")
@@ -645,6 +658,38 @@ SUPPORT_BLOB = "{\"carpetMode\":1,\"cleanTimesInTimer\":1,\"deleteMap\":1,\"led\
 def jbody(errno=0, data=None, errmsg="Succeeded"):
     return json.dumps({"errno": errno, "errmsg": errmsg, "data": data or {}},
                       ensure_ascii=False).encode()
+
+
+def store_map(document):
+    if not isinstance(document, dict) or not document.get("map"):
+        return False
+    if not document.get("width") or not document.get("height"):
+        return False
+    temporary = MAP_FILE + ".tmp"
+    with open(temporary, "w") as f:
+        json.dump(document, f, separators=(",", ":"))
+    os.replace(temporary, MAP_FILE)
+    STATE["map_updated_at"] = int(time.time() * 1000)
+    save_state()
+    pwa_publish()
+    log(f"   -> stored map {document['width']}x{document['height']}")
+    return True
+
+
+def store_map_upload(content_type, body):
+    from email.parser import BytesParser
+    from email.policy import default
+    message = BytesParser(policy=default).parsebytes(
+        b"Content-Type: " + content_type.encode() + b"\r\nMIME-Version: 1.0\r\n\r\n" + body)
+    for part in message.iter_parts():
+        payload = part.get_payload(decode=True) or b""
+        try:
+            document = json.loads(payload)
+        except (ValueError, UnicodeDecodeError):
+            continue
+        if store_map(document):
+            return True
+    return False
 
 
 def send_robot_command(info_type, data, usid="app", taskid=None):
@@ -766,6 +811,7 @@ def fake_response(method, path, headers, body, c, local_ip=""):
         # multipart upload (event=5, map file): echo the taskid if present
         if headers.get("content-type", "").startswith("multipart/form-data"):
             import re as _re
+            store_map_upload(headers["content-type"], body)
             mtask = _re.search(rb'name="taskid"\r\n\r\n([^\r\n]+)', body)
             data = {"taskid": mtask.group(1).decode()} if mtask else {}
             mm = _re.search(rb'\{"infoType":20002.*?\}\r?\n', body, _re.S)
@@ -780,6 +826,8 @@ def fake_response(method, path, headers, body, c, local_ip=""):
         try:
             evt = json.loads(params.get("data", ["{}"])[0])
             it = evt.get("infoType")
+            if it == 20002:
+                store_map(evt.get("data"))
             if it == 20001:
                 STATE["last_status"] = evt.get("data")
                 STATE["last_status_at"] = int(time.time() * 1000)

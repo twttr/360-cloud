@@ -139,7 +139,7 @@ Run this script again after every NAS reboot. It forwards Tailscale ports
 
 To use the local PWA, open `https://<nas>.<tailnet>.ts.net/pwa/` through
 Tailscale and enter `PWA_TOKEN`. It provides live status, battery, cleaning
-metrics, consumables, start, pause, dock, and find-robot. On iOS, use
+metrics, an interactive live map, consumables, start, pause, dock, and find-robot. On iOS, use
 **Share → Add to Home Screen** to install it.
 
 ## 7. Redirect the 360 hostnames

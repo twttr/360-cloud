@@ -1,8 +1,9 @@
-const CACHE = "360-local-v1";
+const CACHE = "360-local-v2";
 const SHELL = [
   "./",
   "./index.html",
   "./app.js",
+  "./map.js",
   "./styles.css",
   "./manifest.webmanifest",
   "./icon-180.png",

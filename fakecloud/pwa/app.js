@@ -6,10 +6,14 @@ const commandButtons = [...document.querySelectorAll("[data-action]")];
 const connectionNote = document.querySelector("#connection-note");
 const toast = document.querySelector("#toast");
 const lifetimes = { mainBrush: 300, sideBrush: 200, filter: 150 };
+const vacuumMap = new VacuumMap(document.querySelector("#map-canvas"));
 let eventSource;
 let toastTimer;
 let latestSnapshot;
 let commandPending = false;
+let loadedMapAt;
+let mapRequested = false;
+let mapLoading = false;
 
 async function api(path, options = {}) {
   const response = await fetch(path, {
@@ -117,6 +121,37 @@ function updateConsumables(consumables) {
   });
 }
 
+async function loadMap() {
+  if (mapLoading) return;
+  mapLoading = true;
+  mapRequested = true;
+  const refreshButton = document.querySelector("#map-refresh");
+  const note = document.querySelector("#map-note");
+  refreshButton.disabled = true;
+  note.textContent = loadedMapAt ? "Checking for a newer map…" : "Requesting map…";
+  try {
+    const documentData = await api("api/map");
+    vacuumMap.setData(documentData);
+    document.querySelector("#map-empty").hidden = true;
+    document.querySelector("#map-view").hidden = false;
+    vacuumMap.fit();
+    vacuumMap.updateStatus(latestSnapshot?.status);
+    loadedMapAt = latestSnapshot?.mapUpdatedAt || Date.now();
+    note.textContent = "Drag to pan · Pinch or scroll to zoom";
+  } catch (error) {
+    if (error.status === 401) {
+      showLogin("Your session has expired. Enter the access token again.");
+    } else {
+      note.textContent = error.status === 404
+        ? "No map received yet. The robot usually sends one shortly after connecting."
+        : error.message;
+    }
+  } finally {
+    mapLoading = false;
+    refreshButton.disabled = false;
+  }
+}
+
 function render(snapshot) {
   latestSnapshot = snapshot;
   const status = snapshot.status || {};
@@ -134,6 +169,10 @@ function render(snapshot) {
   document.querySelector("#total-area").textContent = area(status.allArea);
   document.querySelector("#total-time").textContent = duration(status.allTime, true);
   updateConsumables(snapshot.consumables || {});
+  vacuumMap.updateStatus(status);
+  if (!mapRequested || (snapshot.mapUpdatedAt && snapshot.mapUpdatedAt !== loadedMapAt)) {
+    loadMap();
+  }
   commandButtons.forEach(button => {
     button.disabled = !online || commandPending;
   });
@@ -169,6 +208,14 @@ function connectEvents() {
     connectionNote.textContent = "Reconnecting";
   });
 }
+
+document.querySelector("#map-refresh").addEventListener("click", loadMap);
+document.querySelector("#map-zoom-in").addEventListener("click", () => vacuumMap.zoom(1.25));
+document.querySelector("#map-zoom-out").addEventListener("click", () => vacuumMap.zoom(0.8));
+document.querySelector("#map-fit").addEventListener("click", () => vacuumMap.fit());
+window.addEventListener("resize", () => {
+  if (!document.querySelector("#map-view").hidden) vacuumMap.fit();
+});
 
 loginForm.addEventListener("submit", async event => {
   event.preventDefault();

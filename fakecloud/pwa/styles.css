@@ -349,6 +349,108 @@ p {
   font-size: 11px;
 }
 
+.map-refresh {
+  padding: 5px 0 5px 10px;
+  border: 0;
+  color: var(--green);
+  background: transparent;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.map-refresh:disabled {
+  opacity: 0.5;
+}
+
+.map-card {
+  position: relative;
+  overflow: hidden;
+  min-height: 320px;
+  border: 1px solid var(--line);
+  border-radius: 22px;
+  background-color: #eef1eb;
+  background-image: radial-gradient(#d8dfd6 0.7px, transparent 0.7px);
+  background-size: 14px 14px;
+}
+
+.map-empty {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  align-items: center;
+  justify-content: center;
+  min-height: 320px;
+  padding: 35px;
+  color: var(--muted);
+  text-align: center;
+}
+
+.map-empty strong {
+  color: var(--ink);
+  font-size: 16px;
+}
+
+.map-empty span {
+  max-width: 250px;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.map-view {
+  position: relative;
+  height: min(70vh, 480px);
+  min-height: 320px;
+}
+
+#map-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: grab;
+  touch-action: none;
+}
+
+#map-canvas:active {
+  cursor: grabbing;
+}
+
+.map-zoom {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  display: flex;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.92);
+  box-shadow: 0 3px 12px rgba(31, 54, 39, 0.08);
+}
+
+.map-zoom button {
+  width: 39px;
+  height: 39px;
+  padding: 0;
+  border: 0;
+  color: var(--green);
+  background: transparent;
+  font-size: 20px;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.map-zoom button + button {
+  border-left: 1px solid var(--line);
+}
+
+.map-note {
+  min-height: 16px;
+  margin: 9px 5px 0;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
 .controls-grid {
   display: grid;
   grid-template-columns: repeat(3, 1fr);

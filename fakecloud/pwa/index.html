@@ -79,6 +79,28 @@
         </div>
       </section>
 
+      <section class="section-block" aria-labelledby="map-title">
+        <div class="section-heading">
+          <h2 id="map-title">Live map</h2>
+          <button id="map-refresh" class="map-refresh" type="button">Refresh</button>
+        </div>
+        <div class="map-card">
+          <div id="map-empty" class="map-empty">
+            <strong>No map yet</strong>
+            <span>The map will appear when the robot reports one.</span>
+          </div>
+          <div id="map-view" class="map-view" hidden>
+            <canvas id="map-canvas" role="img" aria-label="Vacuum map with live robot position. Drag to pan, pinch or scroll to zoom, and double-tap to fit."></canvas>
+            <div class="map-zoom" aria-label="Map zoom controls">
+              <button id="map-zoom-in" type="button" aria-label="Zoom in">+</button>
+              <button id="map-fit" type="button" aria-label="Fit map to screen">⌂</button>
+              <button id="map-zoom-out" type="button" aria-label="Zoom out">−</button>
+            </div>
+          </div>
+        </div>
+        <p id="map-note" class="map-note" aria-live="polite"></p>
+      </section>
+
       <section class="section-block" aria-labelledby="controls-title">
         <div class="section-heading">
           <h2 id="controls-title">Controls</h2>
@@ -136,6 +158,7 @@
   </div>
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <script src="map.js" defer></script>
   <script src="app.js" defer></script>
 </body>
 </html>
