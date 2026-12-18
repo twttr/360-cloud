@@ -4,6 +4,8 @@ A self-hosted cloud for the **360 Smart S7** robot vacuum, built from protocol
 research and live captures. It runs as a Docker service on a NAS and does not
 require opening or modifying the robot.
 
+For a complete from-scratch walkthrough, follow [TUTORIAL.md](TUTORIAL.md).
+
 ## What works
 
 - Local robot registration and encrypted push-control channel
