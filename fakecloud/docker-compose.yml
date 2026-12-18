@@ -1,0 +1,68 @@
+services:
+  fakecloud:
+    build: .
+    container_name: fakecloud
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    networks:
+      mvnet:
+        ipv4_address: ${FAKE_IP:?Set FAKE_IP in .env}
+      fcnet:
+        ipv4_address: 172.30.0.2
+    volumes:
+      - ./data:/data
+    environment:
+      FAKE_IP: ${FAKE_IP:?Set FAKE_IP in .env}
+      TAILNET_IP: ${TAILNET_IP:?Set TAILNET_IP in .env}
+      ROBOT_SN: ${ROBOT_SN:?Set ROBOT_SN in .env}
+      APP_QID: ${APP_QID:?Set APP_QID in .env}
+      HTTP_PORT: "80"
+      TLS_PORT: "443"
+      DATA_DIR: /data
+      CONFIG_FILE: /data/config.json
+      INJECT_FILE: /data/inject.json
+      PUSH_CMD_FILE: /data/pushcmd.json
+      CERT: /app/fakecloud.crt
+      KEY: /app/fakecloud.key
+      CERT_LE: /app/le.crt
+      KEY_LE: /app/le.key
+      NEXTDNS_LINKIP_URL: "${NEXTDNS_LINKIP_URL:-}"
+
+  dnsmasq:
+    build:
+      context: .
+      dockerfile: Dockerfile.dnsmasq
+    container_name: fakecloud-dns
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    environment:
+      TAILNET_IP: ${TAILNET_IP:?Set TAILNET_IP in .env}
+    networks:
+      fcnet:
+        ipv4_address: 172.30.0.3
+
+# mvnet (macvlan): LAN side — robot and home devices reach FAKE_IP directly.
+# fcnet (bridge): tailnet side — host DNATs tailscale0:80/443/53 here so remote
+# Tailscale devices reach fakecloud via TAILNET_IP.
+networks:
+  mvnet:
+    driver: macvlan
+    driver_opts:
+      parent: ${LAN_INTERFACE:-eth0}
+    ipam:
+      config:
+        - subnet: ${LAN_SUBNET:?Set LAN_SUBNET in .env}
+          gateway: ${LAN_GATEWAY:?Set LAN_GATEWAY in .env}
+  fcnet:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24

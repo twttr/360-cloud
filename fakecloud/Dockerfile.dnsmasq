@@ -1,0 +1,5 @@
+FROM alpine:3.20
+RUN apk add --no-cache dnsmasq
+COPY dnsmasq.conf /etc/dnsmasq.conf.template
+EXPOSE 53/udp 53/tcp
+CMD ["sh", "-c", "sed \"s/__TAILNET_IP__/$TAILNET_IP/g\" /etc/dnsmasq.conf.template > /tmp/dnsmasq.conf && exec dnsmasq --no-daemon --log-queries -C /tmp/dnsmasq.conf"]

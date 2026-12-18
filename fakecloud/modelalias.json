@@ -1,0 +1,221 @@
+{
+    "H9": {
+        "ota": "H9",
+        "shortName": "X90",
+        "longName": "X90",
+        "instructionUrl":"https://www.baidu.com/",
+        "FAQUrl":"https://www.baidu.com/",
+        "cnLogReport":1,
+        "ovLogReport":1
+    },
+    "H10": {
+        "ota": "H10",
+        "shortName": "H10",
+        "longName": "2Pro",
+        "cnLogReport":1,
+        "ovLogReport":1
+    },
+    "H2": {
+        "ota": "H2",
+        "shortName": "H2",
+        "longName": "2",
+        "cnLogReport":1,
+        "ovLogReport":1
+    },
+    "H8": {
+        "ota": "H8",
+        "shortName": "H8",
+        "longName": "2S",
+        "cnLogReport":1,
+        "ovLogReport":1
+    },
+    "X95": {
+        "ota": "X95",
+        "shortName": "X95",
+        "longName": "X95",
+        "cnLogReport":1,
+        "ovLogReport":1
+    },
+    "X90": {
+        "ota": "X90",
+        "shortName": "X90",
+        "longName": "X90",
+        "cnLogReport":1,
+        "ovLogReport":1
+    },
+    "S9": {
+        "ota": "S9",
+        "shortName": "S9",
+        "longName": "S9",
+        "cnLogReport":1,
+        "ovLogReport":1
+    },
+    "S5": {
+        "ota": "S5",
+        "shortName": "S5",
+        "longName": "S5",
+        "cnLogReport":1,
+        "ovLogReport":1
+    },
+    "S6": {
+        "ota": "S6",
+        "shortName": "S6",
+        "longName": "S6",
+        "cnLogReport":1,
+        "ovLogReport":1
+    },
+    "S7": {
+        "ota": "S7",
+        "shortName": "S7",
+        "longName": "S7",
+        "cnLogReport":1,
+        "ovLogReport":1
+    },
+    "T90": {
+        "ota": "T90",
+        "shortName": "T90",
+        "longName": "T90",
+        "cnLogReport":1,
+        "ovLogReport":1
+    },
+    "T90-N": {
+        "ota": "T90",
+        "shortName": "T90",
+        "longName": "T90",
+        "cnLogReport":1,
+        "ovLogReport":1
+    },
+    "S7Pro":{
+        "ota":"T90",
+        "shortName":"S7Pro",
+        "longName":"S7Pro",
+        "cnLogReport":1,
+        "ovLogReport":1
+    },
+    "S7Pro-S7-N":{
+        "ota":"S7",
+        "shortName":"S7Pro",
+        "longName":"S7Pro",
+        "cnLogReport":1,
+        "ovLogReport":1
+    },
+    "S9-N":{
+        "ota":"S9",
+        "shortName":"S9",
+        "longName":"S9",
+        "cnLogReport":1,
+        "ovLogReport":1
+    },
+    "S6Pro":{
+        "ota":"S9",
+        "shortName":"S6Pro",
+        "longName":"S6Pro",
+        "cnLogReport":1,
+        "ovLogReport":1
+    },
+    "S6Pro-N":{
+        "ota":"S9",
+        "shortName":"S6Pro",
+        "longName":"S6Pro",
+        "cnLogReport":1,
+        "ovLogReport":1
+    },
+    "X95-N":{
+        "ota":"X95-N",
+        "shortName":"X95",
+        "longName":"X95",
+        "cnLogReport":1,
+        "ovLogReport":1
+    },
+    "S9-P":{
+        "ota":"X95-N",
+        "shortName":"S9",
+        "longName":"S9",
+        "cnLogReport":1,
+        "ovLogReport":1
+    },
+    "X100":{
+        "ota":"X100",
+        "shortName":"X100",
+        "longName":"X100 MAX",
+        "cnLogReport":1,
+        "ovLogReport":1
+    },
+    "X80":{
+        "ota":"X80",
+        "shortName":"X80",
+        "longName":"S8",
+        "cnLogReport":1,
+        "ovLogReport":1
+    },
+    "X80-L":{
+        "ota":"X80",
+        "shortName":"X80-L",
+        "longName":"S8",
+        "cnLogReport":1,
+        "ovLogReport":1
+    },
+    "X80-N":{
+        "ota":"X80",
+        "shortName":"X80-N",
+        "longName":"S8Pro",
+        "cnLogReport":1,
+        "ovLogReport":1
+    },
+    "X80-PC":{
+        "ota":"X80-PC",
+        "shortName":"X80-PC",
+        "longName":"S8 Plus",
+        "cnLogReport":1,
+        "ovLogReport":1
+    },
+    "X80-PT":{
+        "ota":"X80-PT",
+        "shortName":"X80-PT",
+        "longName":"S8 Plus",
+        "cnLogReport":1,
+        "ovLogReport":1
+    },
+    "X80-W":{
+        "ota":"X80-W",
+        "shortName":"X80-W",
+        "longName":"S8",
+        "cnLogReport":1,
+        "ovLogReport":1
+    },
+    "S10":{
+      "ota":"X100",
+      "shortName":"S10",
+      "longName":"S10",
+        "cnLogReport":1,
+        "ovLogReport":1
+    },
+    "C50":{
+        "ota":"C50",
+        "shortName":"C50",
+        "longName":"C50",
+        "cnLogReport":1,
+        "ovLogReport":1
+    },
+    "C50-HOR":{
+        "ota":"C50-HOR",
+        "shortName":"C50-HOR",
+        "longName":"HOR-001",
+        "cnLogReport":1,
+        "ovLogReport":1
+    },
+    "C50-PRO":{
+        "ota":"C50-PRO",
+        "shortName":"C50-PRO",
+        "longName":"C50-PRO",
+        "cnLogReport":1,
+        "ovLogReport":1
+    },
+    "P7":{
+        "ota":"P7",
+        "shortName":"P7",
+        "longName":"P7",
+        "cnLogReport":1,
+        "ovLogReport":1
+    }
+}

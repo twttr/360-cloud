@@ -1,0 +1,86 @@
+# 360 Cloud
+
+A self-hosted cloud for the **360 Smart S7** robot vacuum, built from protocol
+research and live captures. It runs as a Docker service on a NAS and does not
+require opening or modifying the robot.
+
+## What works
+
+- Local robot registration and encrypted push-control channel
+- Cleaning, pause, docking, settings, and reboot commands
+- Live status, cleaning maps, consumables, and command responses
+- Official iOS app device control, battery percentage, and live map
+- Remote app access through Tailscale
+- Firmware-update blocking and optional relay to the real 360 cloud
+
+Account login, captcha, and SMS still use the real 360 service. After login, the
+app can control the robot through the local cloud.
+
+## Requirements
+
+- A Docker host with Compose and macvlan support, such as a UGREEN NAS
+- An unused LAN IP for the container
+- A publicly trusted TLS certificate and private key
+- Router DNS overrides for the 360 cloud hostnames
+- Tailscale for access outside the home network
+
+The S7 bootstrap client validates the certificate chain but does not validate
+the hostname. A certificate issued for your Tailscale hostname works.
+
+## Quick start
+
+1. Configure the service:
+
+   ```bash
+   cd fakecloud
+   mkdir -p data
+   cp .env.example .env
+   cp config.example.json data/config.json
+   ```
+
+   Create `data/` if needed, then edit `.env` with your LAN, Tailscale IP, robot
+   serial number, and 360 account ID.
+
+2. Add certificates to `fakecloud/`:
+
+   - `le.crt` and `le.key`: publicly trusted certificate and private key
+   - `fakecloud.crt` and `fakecloud.key`: local fallback certificate; these may
+     be copies of the public pair
+
+   The certificate and key filenames are excluded from Git.
+
+3. Start the containers:
+
+   ```bash
+   sudo docker compose up -d --build
+   sudo docker compose logs -f fakecloud
+   ```
+
+4. Point these DNS names at `FAKE_IP` on the LAN:
+
+   - `q.smart.360.cn`
+   - `smart.360.cn`
+   - `mdm.openapi.360.cn`
+   - `ota5.jia.360.cn`
+
+5. For remote access, run `sudo ./tailnet-dnat.sh` on the NAS and configure
+   Tailscale Split DNS for `360.cn` to use `TAILNET_IP`. Run the DNAT script
+   again after a NAS reboot.
+
+6. Reboot the robot so it registers with the local cloud.
+
+See [fakecloud/README.md](fakecloud/README.md) for architecture, app credentials,
+certificate renewal, command injection, troubleshooting, and rollback.
+
+## Official app login
+
+Temporarily disable the 360 DNS redirection and any separate NextDNS profile on
+the phone, then log in to the real service. Re-enable Tailscale afterward. The
+app's current `pushKey` and SID are stored locally in `fakecloud/data/state.json`
+and are required to encrypt status and map updates correctly.
+
+## Privacy
+
+The repository excludes robot/app state, account credentials, NextDNS tokens,
+certificates, private keys, captures, and logs. Keep `fakecloud/data/`, `.env`,
+`*.crt`, and `*.key` private.

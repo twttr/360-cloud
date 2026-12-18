@@ -1,0 +1,142 @@
+# fakecloud service
+
+Local cloud for the 360 Smart S7. The service terminates the robot's HTTPS and
+push protocols, issues the robot its own session credentials, relays commands,
+and forwards telemetry to the official app.
+
+## Architecture
+
+```text
+robot/phone --DNS--> 360 cloud names = FAKE_IP (macvlan container)
+  ├─ TLS :443
+  │    ├─ robot bootstrap: /clean/dev/register (issues local sid + pushKey)
+  │    ├─ robot API: /clean/dev/{event,sync,commonconfig,reportMaterialStatus}
+  │    │            /clean/cmd/response (status, maps, command ACKs)
+  │    ├─ app API: /common/dev/GetList, /clean/cmd/send, /clean/record/*
+  │    └─ /upgrade/getNewVersion -> hasNew:0 (OTA blocked)
+  ├─ HTTP :80 (same handler, including /list/get)
+  └─ push 0x0005 frames on :443 (plaintext protocol, detected by magic bytes)
+       robot: login(t:15..u:3:<sn>@60008) -> id:60008 r:0
+       app:   login(u:<sid>@60009) -> id:60009 r:0
+
+Tailscale -> NAS DNAT -> bridge network -> fakecloud/dnsmasq
+```
+
+Push payloads use AES-128-CBC with `pushKey[:16]` as both key and IV. Robot and
+app sessions use different keys.
+
+## Configuration
+
+Copy `.env.example` to `.env` and set:
+
+- `FAKE_IP`: unused LAN IP reserved for the container
+- `LAN_INTERFACE`, `LAN_SUBNET`, `LAN_GATEWAY`: the NAS LAN settings
+- `TAILNET_IP`: the NAS Tailscale IPv4 address
+- `ROBOT_SN`: robot serial number
+- `APP_QID`: numeric 360 account ID
+- `NEXTDNS_LINKIP_URL`: optional linked-IP refresh URL; leave empty if unused
+
+Copy `config.example.json` to `data/config.json`. The configuration is re-read
+on new connections. Important settings include:
+
+- `cert:"le"`: use the publicly trusted pair for the strict robot bootstrap
+- `push_upstream:null`: terminate the robot push channel locally
+- `list_get_answer:null`: return interface-aware local push addresses
+- `forward_apps:true`: forward robot status and maps to connected apps
+- `debug_capture:false`: disable raw request/frame captures
+
+Raw captures and verbose request headers can be enabled for diagnosis with
+`debug_capture:true`. They can consume substantial disk space. Container logs
+are limited to three 10 MB files.
+
+## Certificates
+
+The robot has two TLS clients:
+
+- Steady-state API requests accept any certificate.
+- Bootstrap validates a public CA chain but does not check the hostname.
+
+Place a publicly trusted full-chain certificate and key in `le.crt` and
+`le.key`. A Tailscale certificate works:
+
+```bash
+tailscale cert <host>.<tailnet>.ts.net
+```
+
+Copy the resulting files to those names, and also to `fakecloud.crt` and
+`fakecloud.key` for the local fallback pair. Renew the public certificate before
+expiry and recreate the container. All certificate and key files are excluded
+from Git.
+
+## Run
+
+```bash
+cd fakecloud
+mkdir -p data
+cp .env.example .env       # then edit it
+cp config.example.json data/config.json
+sudo docker compose up -d --build
+sudo docker compose logs -f fakecloud
+```
+
+The LAN container uses macvlan because the NAS web interface already occupies
+the host's ports 80 and 443. Some NAS hosts cannot reach their own macvlan IP;
+test from another LAN device.
+
+For Tailscale access, run `sudo ./tailnet-dnat.sh` after each NAS reboot. It
+forwards tailnet TCP ports 80/443 and DNS port 53 to the bridge containers. The
+NAS web interface remains available through its LAN address.
+
+Configure Tailscale Split DNS for `360.cn` to use `TAILNET_IP`. On the LAN,
+rewrite `q.smart.360.cn`, `smart.360.cn`, `mdm.openapi.360.cn`, and
+`ota5.jia.360.cn` to `FAKE_IP` using the router or NextDNS.
+
+## Official iOS app
+
+Battery, consumables, status, and live maps work through the local app push
+channel. Initial data can take about 20 seconds to appear.
+
+The app encrypts its push session with the account's current `pushKey`.
+`data/state.json` must contain matching `app_pushkey` and `app_sid` values from
+the real `/common/user/login` response. If they change after a new login:
+
+```bash
+sudo docker compose stop fakecloud
+# Edit data/state.json, preserving the other fields.
+sudo docker compose start fakecloud
+```
+
+Stop the container first because robot telemetry saves the same state file while
+the service is running.
+
+Login, captcha, and SMS require the real 360 service. Temporarily disable
+Tailscale Split DNS and the iPhone's separate NextDNS profile, log in, then
+re-enable Tailscale. Router-side DNS for the robot can remain enabled.
+
+Server-to-app envelopes use string `createTime`, numeric `event`, string
+`taskid`, the robot SN, and string `data`.
+
+## Commands and state
+
+To inject a robot command, write `/data/pushcmd.json` inside the container:
+
+```json
+{"infoType":"21005","data":{"mode":"smartClean","globalCleanTimes":1}}
+```
+
+The command is sent within about two seconds and the file is deleted. Common
+commands include `21005` clean, `21012` dock, `21017` pause, `21020` find/remote
+control, and `21024` settings/reboot.
+
+Robot state, app credentials, keys, and logs persist in `data/`.
+
+## Troubleshooting and rollback
+
+- If bootstrap certificate validation fails, auto-hybrid temporarily relays the
+  connection to the real cloud. Renew/fix `le.crt` and `le.key`, then restart.
+- If app packets are acknowledged but battery/map do not render, verify the app
+  `pushKey` and SID in `data/state.json`.
+- NextDNS linked-IP drift can disable router rewrites. Refresh the profile's
+  Linked IP URL from the LAN or set `NEXTDNS_LINKIP_URL` for automatic refresh.
+- To return to the stock cloud, remove the DNS rewrites and reboot the robot.
+  The fake cloud does not modify robot firmware or persistent robot state.

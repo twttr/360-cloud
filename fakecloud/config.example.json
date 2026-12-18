@@ -1,0 +1,31 @@
+{
+  "relay_unknown_tls": false,
+  "auto_hybrid": true,
+  "relay_window": 120,
+  "http_relay": true,
+  "cert": "le",
+  "push_upstream": null,
+  "list_get_answer": null,
+  "lenient_fps": [],
+  "reset_fps": [],
+  "sync_setting": {
+    "mapIntv": 1,
+    "pathIntv": 1,
+    "statusIntv": 1
+  },
+  "forward_apps": true,
+  "debug_capture": false,
+  "relay_paths": [
+    "/clean/record/",
+    "/clean/ad/",
+    "/clean/bind",
+    "/clean/devuser/",
+    "/clean/activity/",
+    "/clean/modelalias.json",
+    "/clean/errorInfo",
+    "/app/",
+    "/clean/consume/",
+    "/common/common/getModelInfo",
+    "/common/user/"
+  ]
+}

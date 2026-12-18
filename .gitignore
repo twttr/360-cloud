@@ -1,0 +1,24 @@
+# Publish only the working service and its public documentation.
+*
+!.gitignore
+!README.md
+!fakecloud
+fakecloud/*
+!fakecloud/.env.example
+!fakecloud/Dockerfile
+!fakecloud/Dockerfile.dnsmasq
+!fakecloud/README.md
+!fakecloud/config.example.json
+!fakecloud/consume_s7_*.json
+!fakecloud/dnsmasq.conf
+!fakecloud/docker-compose.yml
+!fakecloud/errorInfo_*.json
+!fakecloud/fakecloud.py
+!fakecloud/ios_config_*.json
+!fakecloud/modelalias.json
+!fakecloud/tailnet-dnat.sh
+
+# Local state, credentials, certificates, and private keys stay untracked.
+fakecloud/data/
+fakecloud/*.crt
+fakecloud/*.key
