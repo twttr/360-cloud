@@ -394,9 +394,9 @@ async function saveRoomNames(event) {
   updateRoomNameControls();
   try {
     await api("api/rooms", { method: "POST", body: JSON.stringify({ rooms }) });
+    await loadMap();
     roomNameDialog.close();
     showToast("Room names saved");
-    setTimeout(loadMap, 2000);
   } catch (error) {
     if (error.status === 401) showLogin("Your session has expired. Enter the access token again.");
     else document.querySelector("#room-name-error").textContent = error.message;

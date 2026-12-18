@@ -719,6 +719,17 @@ def pwa_publish():
                 pass
 
 
+def load_map_document():
+    with open(MAP_FILE) as f:
+        document = json.load(f)
+    pending = STATE.get("room_cleaning") or {}
+    clean_id = document.get("cleanId") or document.get("cleanId2")
+    if (pending.get("cleanId") == str(clean_id)
+            and isinstance(pending.get("areaSetting"), dict)):
+        document["smartArea"] = pending["areaSetting"]
+    return document
+
+
 def prepare_room_cleaning(room_ids, repeats=1):
     if (not isinstance(room_ids, list) or not room_ids or len(room_ids) > 64
             or any(not isinstance(room_id, int) or isinstance(room_id, bool)
@@ -728,8 +739,7 @@ def prepare_room_cleaning(room_ids, repeats=1):
     if not isinstance(repeats, int) or isinstance(repeats, bool) or repeats not in (1, 2):
         raise ValueError("Choose one or two cleaning passes")
     try:
-        with open(MAP_FILE) as f:
-            document = json.load(f)
+        document = load_map_document()
     except (FileNotFoundError, ValueError):
         raise ValueError("Map is not available yet")
     smart_area = document.get("smartArea")
@@ -768,8 +778,7 @@ def prepare_room_names(room_names):
     if not isinstance(room_names, list) or not room_names or len(room_names) > 64:
         raise ValueError("Choose one or more rooms to rename")
     try:
-        with open(MAP_FILE) as f:
-            document = json.load(f)
+        document = load_map_document()
         area_setting = copy.deepcopy(document["smartArea"])
         rooms = area_setting["value"]
         map_id = document["mapId"]
@@ -1110,9 +1119,8 @@ def pwa_handle_http(conn, method, path, headers, body, peer):
                 STATE["map_requested_at"] = time.time()
                 send_robot_command("20002", {}, usid="pwa")
             try:
-                with open(MAP_FILE, "rb") as f:
-                    return respond(200, "application/json; charset=utf-8", f.read())
-            except FileNotFoundError:
+                return json_response(200, load_map_document())
+            except (FileNotFoundError, ValueError):
                 return json_response(404, {"error": "Map is not available yet"})
         if clean_path == "/pwa/api/status" and method in ("GET", "HEAD"):
             if not STATE.get("material_status") and ROBOT_PUSH.get("conn"):
@@ -1583,8 +1591,7 @@ def fake_response(method, path, headers, body, c, local_ip=""):
         area_setting = pending.get("areaSetting") if pending.get("cleanId") == clean_id else None
         if area_setting is None:
             try:
-                with open(MAP_FILE) as f:
-                    area_setting = json.load(f).get("smartArea")
+                area_setting = load_map_document().get("smartArea")
             except (FileNotFoundError, ValueError):
                 pass
         if not isinstance(area_setting, dict):
@@ -1593,13 +1600,9 @@ def fake_response(method, path, headers, body, c, local_ip=""):
             "areaSetting": json.dumps(area_setting, separators=(",", ":"), ensure_ascii=False)})
     if path.startswith("/clean/record/getOne"):
         try:
-            with open(MAP_FILE) as f:
-                record = json.load(f)
+            record = load_map_document()
         except (FileNotFoundError, ValueError):
             return 200, "application/json", jbody(100, errmsg="Map is not available")
-        pending = STATE.get("room_cleaning") or {}
-        if pending.get("cleanId") == record.get("cleanId"):
-            record["smartArea"] = pending["areaSetting"]
         record["SN"] = ROBOT_SN
         return 200, "application/json", jbody(0, {"record": record})
     if path.startswith("/clean/ad/applist"):
