@@ -2456,6 +2456,7 @@ main {
 
   .clean-dashboard > .section-block,
   .controls-section {
+    grid-area: auto;
     margin-top: 0;
   }
 
