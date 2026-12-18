@@ -73,39 +73,45 @@ class VacuumMap {
     image.height = this.height;
     const context = image.getContext("2d");
     const pixels = context.createImageData(this.width, this.height);
+    const wallCanvas = document.createElement("canvas");
+    wallCanvas.width = this.width;
+    wallCanvas.height = this.height;
+    const wallContext = wallCanvas.getContext("2d");
+    const wallPixels = wallContext.createImageData(this.width, this.height);
     const palette = [
-      [245, 247, 242], [223, 234, 218], [218, 231, 237], [239, 227, 207],
-      [226, 220, 235], [220, 235, 230], [237, 220, 221], [231, 233, 215]
+      [245, 247, 242], [181, 177, 238], [246, 218, 102], [134, 224, 199],
+      [105, 188, 219], [239, 190, 157], [203, 185, 225], [169, 207, 222]
     ];
     let left = this.width;
     let top = this.height;
     let right = -1;
     let bottom = -1;
     this.cells.forEach((cell, index) => {
+      if (cell === 127) return;
       const x = index % this.width;
       const y = Math.floor(index / this.width);
-      let color;
-      if (cell === 127) {
-        return;
-      }
-      if (cell === 0) {
-        color = [132, 147, 136];
-      } else if (cell === 255) {
-        color = palette[0];
-      } else {
-        color = palette[cell % (palette.length - 1) + 1];
-      }
       const offset = ((this.height - 1 - y) * this.width + x) * 4;
-      pixels.data[offset] = color[0];
-      pixels.data[offset + 1] = color[1];
-      pixels.data[offset + 2] = color[2];
-      pixels.data[offset + 3] = 255;
+      if (cell === 0) {
+        wallPixels.data[offset] = 132;
+        wallPixels.data[offset + 1] = 147;
+        wallPixels.data[offset + 2] = 136;
+        wallPixels.data[offset + 3] = 255;
+      } else {
+        const color = cell === 255 ? palette[0] : palette[cell % (palette.length - 1) + 1];
+        pixels.data[offset] = color[0];
+        pixels.data[offset + 1] = color[1];
+        pixels.data[offset + 2] = color[2];
+        pixels.data[offset + 3] = 255;
+      }
       left = Math.min(left, x);
       right = Math.max(right, x);
       top = Math.min(top, y);
       bottom = Math.max(bottom, y);
     });
     context.putImageData(pixels, 0, 0);
+    this.drawRooms(context, palette);
+    wallContext.putImageData(wallPixels, 0, 0);
+    context.drawImage(wallCanvas, 0, 0);
     if (right < left) throw new Error("The map is empty");
     const padding = 3;
     this.bounds = {
@@ -115,6 +121,26 @@ class VacuumMap {
       bottom: Math.min(this.height - 1, bottom + padding)
     };
     return image;
+  }
+
+  drawRooms(context, palette) {
+    const rooms = this.document.smartArea?.value;
+    if (!Array.isArray(rooms)) return;
+    rooms.forEach(room => {
+      const vertices = room.vertexs || room.vertices;
+      if (!Array.isArray(vertices) || vertices.length < 3) return;
+      const color = palette[(Number(room.id) || 0) % (palette.length - 1) + 1];
+      context.fillStyle = `rgb(${color.join(",")})`;
+      context.beginPath();
+      vertices.forEach((vertex, index) => {
+        const x = (Number(vertex[0]) / 1000 - this.xMin) / this.resolution;
+        const y = this.height - 1 - (Number(vertex[1]) / 1000 - this.yMin) / this.resolution;
+        if (index === 0) context.moveTo(x, y);
+        else context.lineTo(x, y);
+      });
+      context.closePath();
+      context.fill();
+    });
   }
 
   resize() {
