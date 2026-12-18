@@ -120,8 +120,9 @@ schedules support whole-home, room, zone, and spot cleaning through dedicated ma
 pickers and 24-hour time controls; they run in `SCHEDULE_TIMEZONE`, persist across
 restarts, and report their last result in the PWA. Manual remote control supports
 press-and-hold forward, left, and right movement using the robot's local UDP
-`21020` protocol, with release-to-stop, keyboard arrows, and a server-side watchdog.
-It falls back to cloud-relayed `21037` commands when UDP replies are unavailable.
+`21020` protocol at 200 ms intervals, with release-to-stop, keyboard arrows, and a
+server-side watchdog. It falls back to cloud-relayed `21037` commands when UDP replies
+are unavailable.
 Starting remote mode stops charging when necessary, and UDP position replies update
 the live map. On iOS,
 use **Share → Add to Home Screen** to install it.

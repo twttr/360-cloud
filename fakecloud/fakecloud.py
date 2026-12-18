@@ -714,6 +714,7 @@ def update_remote_position(data):
             and math.isfinite(angle)):
         status["phi"] = angle
     STATE["last_status"] = status
+    STATE["remote_position"] = {"pos": [x, y], "phi": status.get("phi")}
     STATE["last_status_at"] = int(time.time() * 1000)
 
 
@@ -779,6 +780,9 @@ def remote_udp_packet(control, data, receive=False):
         return False
     control["missed_replies"] = 0
     control["cloud_fallback"] = False
+    if not control.get("reply_logged"):
+        log(f"   PWA remote UDP reply: {json.dumps(response, ensure_ascii=False)}")
+        control["reply_logged"] = True
     update_remote_position(response)
     pwa_publish()
     return True
@@ -788,6 +792,35 @@ def close_remote_udp(control):
     if control:
         with control["lock"]:
             control["socket"].close()
+
+
+def remote_control_worker(control, session):
+    while not control["stop_event"].is_set():
+        started = time.monotonic()
+        with REMOTE_CONTROL_LOCK:
+            current = REMOTE_CONTROL.get("session")
+            if (not current or not secrets.compare_digest(current, session)
+                    or REMOTE_CONTROL.get("udp") is not control):
+                break
+            REMOTE_CONTROL["packet_id"] += 1
+            packet_id = REMOTE_CONTROL["packet_id"]
+            speed_v, speed_w = control["speed_v"], control["speed_w"]
+        data = {"infoType": 21020,
+                "data": {"ctrlCode": 3013,
+                         "ctrlParams": {"speedV": speed_v, "speedW": speed_w,
+                                        "time": int(time.time() * 1000)}},
+                "packId": packet_id}
+        sent = remote_udp_packet(control, data, receive=True)
+        if sent is False:
+            close_remote_control(session)
+            break
+        if control["cloud_fallback"]:
+            cloud_data = dict(data["data"], packId=packet_id)
+            if not send_robot_command("21037", cloud_data, usid="pwa",
+                                      taskid=secrets.token_hex(8)):
+                close_remote_control(session)
+                break
+        control["stop_event"].wait(max(0.0, 0.2 - (time.monotonic() - started)))
 
 
 def configure_remote_endpoint(data):
@@ -809,9 +842,11 @@ def configure_remote_endpoint(data):
         return False
     control = {"socket": sock, "lock": threading.Lock(),
                "endpoint": (str(address), port), "missed_replies": 0,
-               "cloud_fallback": False}
+               "cloud_fallback": False, "speed_v": 0.0, "speed_w": 0.0,
+               "stop_event": threading.Event()}
     with REMOTE_CONTROL_LOCK:
-        if not REMOTE_CONTROL.get("session"):
+        session = REMOTE_CONTROL.get("session")
+        if not session:
             close_remote_udp(control)
             return False
         previous = REMOTE_CONTROL.get("udp")
@@ -819,8 +854,12 @@ def configure_remote_endpoint(data):
             close_remote_udp(control)
             return True
         REMOTE_CONTROL["udp"] = control
+    if previous:
+        previous["stop_event"].set()
     close_remote_udp(previous)
     log(f"   PWA remote UDP endpoint {address}:{port}")
+    threading.Thread(target=remote_control_worker, args=(control, session),
+                     daemon=True).start()
     return True
 
 
@@ -835,10 +874,16 @@ def close_remote_control(expected_session=None):
         control = REMOTE_CONTROL.get("udp")
         REMOTE_CONTROL.update({"session": None, "moving": False, "last_move": 0.0,
                                "udp": None})
+        remote_position = STATE.pop("remote_position", None)
+        if remote_position:
+            status = dict(STATE.get("last_status") or {})
+            status.update(remote_position)
+            STATE["last_status"] = status
         packet_id = REMOTE_CONTROL["packet_id"]
         REMOTE_CONTROL["packet_id"] += 3
     sent = True
     if control:
+        control["stop_event"].set()
         if control["cloud_fallback"]:
             data = {"ctrlCode": 4000, "time": int(time.time() * 1000),
                     "packId": packet_id}
@@ -1422,6 +1467,7 @@ def pwa_handle_http(conn, method, path, headers, body, peer):
                 return json_response(409, {"error": "Robot is offline"})
             if action == "start":
                 close_remote_control()
+                STATE.pop("remote_position", None)
                 session = secrets.token_hex(16)
                 with REMOTE_CONTROL_LOCK:
                     REMOTE_CONTROL.update({"session": session, "moving": False, "last_move": 0.0,
@@ -1454,31 +1500,15 @@ def pwa_handle_http(conn, method, path, headers, body, peer):
                 else:
                     speed_v, speed_w = 0.0, 0.0
                     REMOTE_CONTROL["moving"] = False
-                REMOTE_CONTROL["packet_id"] += 1
-                packet_id = REMOTE_CONTROL["packet_id"]
+                if control:
+                    control["speed_v"], control["speed_w"] = speed_v, speed_w
             if action == "stop":
                 if not close_remote_control(session):
                     return json_response(503, {"error": "Remote control could not be stopped"})
                 return json_response(200, {"active": False})
             if not control:
                 return json_response(503, {"error": "Local remote-control channel is connecting; try again"})
-            data = {"infoType": 21020,
-                    "data": {"ctrlCode": 3013,
-                             "ctrlParams": {"speedV": speed_v, "speedW": speed_w,
-                                            "time": int(time.time() * 1000)}},
-                    "packId": packet_id}
-            sent = remote_udp_packet(control, data, receive=True)
-            if sent is False:
-                close_remote_control(session)
-                return json_response(503, {"error": "Local movement command failed; remote mode stopped"})
-            if control["cloud_fallback"]:
-                cloud_data = dict(data["data"], packId=packet_id)
-                if not send_robot_command("21037", cloud_data, usid="pwa",
-                                          taskid=secrets.token_hex(8)):
-                    close_remote_control(session)
-                    return json_response(503, {"error": "Movement command failed; remote mode stopped"})
             return json_response(202, {"accepted": True, "active": True,
-                                       "answered": bool(sent),
                                        "transport": "cloud" if control["cloud_fallback"] else "udp"})
         if clean_path == "/pwa/api/clean-rooms" and method == "POST":
             try:
@@ -1711,6 +1741,12 @@ def fake_response(method, path, headers, body, c, local_ip=""):
             if it == 20001:
                 status = evt.get("data")
                 if isinstance(status, dict):
+                    with REMOTE_CONTROL_LOCK:
+                        remote_position = (STATE.get("remote_position")
+                                           if REMOTE_CONTROL.get("session") else None)
+                    if remote_position:
+                        status = dict(status)
+                        status.update(remote_position)
                     update_cleaning_history(status)
                     update_track(status)
                 STATE["last_status"] = status
