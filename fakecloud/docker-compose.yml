@@ -20,6 +20,7 @@ services:
       TAILNET_IP: ${TAILNET_IP:?Set TAILNET_IP in .env}
       ROBOT_SN: ${ROBOT_SN:?Set ROBOT_SN in .env}
       APP_QID: ${APP_QID:?Set APP_QID in .env}
+      PWA_TOKEN: ${PWA_TOKEN:-}
       HTTP_PORT: "80"
       TLS_PORT: "443"
       DATA_DIR: /data

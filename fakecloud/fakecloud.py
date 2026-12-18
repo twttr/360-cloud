@@ -18,6 +18,7 @@ Features:
     per-connection via config "cert" (public-CA acceptance probe)
   * HTTP relay: non-faked paths reverse-proxied to the real host (app keeps working)
   * push channel: local parse+ack (+decrypt with issued pushKey) or relay+tap
+  * installable PWA: authenticated status, consumables, controls, and live events
   * live config: /tmp/fakecloud_config.json re-read on every connection:
 
     {
@@ -40,6 +41,7 @@ CERT_LE KEY_LE (default /tmp/ts_cert/...) INJECT_FILE PUSHKEY_FILE LOGDIR
 import datetime
 import json
 import os
+import queue
 import secrets
 import socket
 import ssl
@@ -68,6 +70,8 @@ LOGDIR = os.environ.get("LOGDIR", os.path.join(DATA_DIR, "fc_logs"))
 CONFIG_FILE = os.environ.get("CONFIG_FILE", "/tmp/fakecloud_config.json")
 ROBOT_SN = os.environ.get("ROBOT_SN", "")
 APP_QID = os.environ.get("APP_QID", "")
+PWA_TOKEN = os.environ.get("PWA_TOKEN", "")
+PWA_DIR = os.path.join(D, "pwa")
 
 os.makedirs(LOGDIR, exist_ok=True)
 LOG = open(os.path.join(LOGDIR, "hits.log"), "a", buffering=1)
@@ -457,6 +461,176 @@ def save_pushkey(k):
         f.write(k)
 
 
+PWA_SUBSCRIBERS = []
+PWA_SUBSCRIBERS_LOCK = threading.Lock()
+PWA_COMMANDS = {
+    "start": ("21005", {"mode": "smartClean", "globalCleanTimes": 1}),
+    "pause": ("21017", {"cmd": "pause"}),
+    "dock": ("21012", {"cmd": "start"}),
+    "find": ("21020", {"ctrlCode": 3010}),
+}
+PWA_STATIC = {
+    "": ("index.html", "text/html; charset=utf-8"),
+    "index.html": ("index.html", "text/html; charset=utf-8"),
+    "app.js": ("app.js", "text/javascript; charset=utf-8"),
+    "styles.css": ("styles.css", "text/css; charset=utf-8"),
+    "manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json"),
+    "sw.js": ("sw.js", "text/javascript; charset=utf-8"),
+    "icon-180.png": ("icon-180.png", "image/png"),
+    "icon-192.png": ("icon-192.png", "image/png"),
+    "icon-512.png": ("icon-512.png", "image/png"),
+}
+
+
+def pwa_snapshot():
+    return {
+        "online": ROBOT_PUSH.get("conn") is not None,
+        "robot": {
+            "sn": ROBOT_SN,
+            "model": "360 S7",
+            "version": STATE.get("version"),
+        },
+        "status": STATE.get("last_status") or {},
+        "consumables": STATE.get("material_status") or {},
+        "updatedAt": STATE.get("last_status_at"),
+        "serverTime": int(time.time() * 1000),
+    }
+
+
+def pwa_publish():
+    event = pwa_snapshot()
+    with PWA_SUBSCRIBERS_LOCK:
+        subscribers = list(PWA_SUBSCRIBERS)
+    for subscriber in subscribers:
+        try:
+            subscriber.put_nowait(event)
+        except queue.Full:
+            try:
+                subscriber.get_nowait()
+                subscriber.put_nowait(event)
+            except (queue.Empty, queue.Full):
+                pass
+
+
+def pwa_authenticated(headers):
+    if len(PWA_TOKEN) < 16:
+        return False
+    for part in headers.get("cookie", "").split(";"):
+        name, separator, value = part.strip().partition("=")
+        if separator and name == "pwa_session":
+            return secrets.compare_digest(value, PWA_TOKEN)
+    return False
+
+
+def pwa_handle_http(conn, method, path, headers, body, peer):
+    if path != "/pwa" and not path.startswith("/pwa/"):
+        return False
+    clean_path = path.split("?", 1)[0]
+    log(f"PWA {method} {clean_path} from={peer}")
+
+    def respond(status, content_type, payload, extra_headers=""):
+        if isinstance(payload, str):
+            payload = payload.encode()
+        out = (f"HTTP/1.1 {status} OK\r\nContent-Type: {content_type}\r\n"
+               f"Content-Length: {len(payload)}\r\nCache-Control: no-store\r\n"
+               f"X-Content-Type-Options: nosniff\r\nConnection: close\r\n"
+               f"{extra_headers}\r\n").encode() + payload
+        if method == "HEAD":
+            out = out.split(b"\r\n\r\n", 1)[0] + b"\r\n\r\n"
+        conn.sendall(out)
+        return True
+
+    def json_response(status, value, extra_headers=""):
+        return respond(status, "application/json; charset=utf-8",
+                       json.dumps(value, ensure_ascii=False).encode(), extra_headers)
+
+    if clean_path == "/pwa":
+        return respond(308, "text/plain; charset=utf-8", b"", "Location: /pwa/\r\n")
+    if clean_path == "/pwa/api/events":
+        if method != "GET":
+            return json_response(405, {"error": "Method not allowed"})
+        if len(PWA_TOKEN) < 16:
+            return json_response(503, {"error": "PWA access token is not configured"})
+        if not pwa_authenticated(headers):
+            return json_response(401, {"error": "Authentication required"})
+        subscriber = queue.Queue(maxsize=16)
+        with PWA_SUBSCRIBERS_LOCK:
+            PWA_SUBSCRIBERS.append(subscriber)
+        try:
+            conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n"
+                         b"Cache-Control: no-store\r\nX-Accel-Buffering: no\r\n"
+                         b"Connection: close\r\n\r\nretry: 3000\r\n\r\n")
+            initial = f"event: status\ndata: {json.dumps(pwa_snapshot())}\n\n".encode()
+            conn.sendall(initial)
+            while True:
+                try:
+                    event = subscriber.get(timeout=15)
+                    payload = f"event: status\ndata: {json.dumps(event)}\n\n".encode()
+                except queue.Empty:
+                    payload = b": keepalive\n\n"
+                conn.sendall(payload)
+        except (BrokenPipeError, ConnectionError, OSError, ssl.SSLError):
+            pass
+        finally:
+            with PWA_SUBSCRIBERS_LOCK:
+                if subscriber in PWA_SUBSCRIBERS:
+                    PWA_SUBSCRIBERS.remove(subscriber)
+        return True
+    if clean_path.startswith("/pwa/api/"):
+        if clean_path == "/pwa/api/session":
+            if method == "GET":
+                if len(PWA_TOKEN) < 16:
+                    return json_response(503, {"error": "PWA access token is not configured"})
+                return json_response(200, {"authenticated": pwa_authenticated(headers)})
+            if method == "POST":
+                try:
+                    supplied = json.loads(body or b"{}").get("token", "")
+                except (ValueError, AttributeError):
+                    supplied = ""
+                if len(PWA_TOKEN) < 16:
+                    return json_response(503, {"error": "PWA access token is not configured"})
+                if not isinstance(supplied, str) or not secrets.compare_digest(supplied, PWA_TOKEN):
+                    return json_response(401, {"error": "Invalid access token"})
+                cookie = (f"pwa_session={PWA_TOKEN}; Path=/pwa; HttpOnly; Secure; "
+                          "SameSite=Strict; Max-Age=2592000\r\n")
+                return json_response(200, {"authenticated": True}, f"Set-Cookie: {cookie}")
+            if method == "DELETE":
+                cookie = ("pwa_session=; Path=/pwa; HttpOnly; Secure; SameSite=Strict; "
+                          "Max-Age=0\r\n")
+                return json_response(200, {"authenticated": False}, f"Set-Cookie: {cookie}")
+            return json_response(405, {"error": "Method not allowed"})
+        if not pwa_authenticated(headers):
+            return json_response(401, {"error": "Authentication required"})
+        if clean_path == "/pwa/api/status" and method in ("GET", "HEAD"):
+            if not STATE.get("material_status") and ROBOT_PUSH.get("conn"):
+                send_robot_command("21015", {}, usid="pwa")
+            return json_response(200, pwa_snapshot())
+        if clean_path == "/pwa/api/command" and method == "POST":
+            try:
+                action = json.loads(body or b"{}").get("action")
+                info_type, data = PWA_COMMANDS[action]
+            except (ValueError, AttributeError, KeyError):
+                return json_response(400, {"error": "Unknown command"})
+            if not ROBOT_PUSH.get("conn"):
+                return json_response(409, {"error": "Robot is offline"})
+            taskid = secrets.token_hex(8)
+            if not send_robot_command(info_type, data, usid="pwa", taskid=taskid):
+                return json_response(503, {"error": "Command could not be sent"})
+            return json_response(202, {"accepted": True, "taskid": taskid})
+        return json_response(404, {"error": "Not found"})
+    if method not in ("GET", "HEAD"):
+        return json_response(405, {"error": "Method not allowed"})
+    static = PWA_STATIC.get(clean_path[len("/pwa/"):])
+    if static:
+        filename, content_type = static
+        try:
+            with open(os.path.join(PWA_DIR, filename), "rb") as f:
+                return respond(200, content_type, f.read())
+        except FileNotFoundError:
+            pass
+    return json_response(404, {"error": "Not found"})
+
+
 # ------------------------------------------------------------- HTTP layer
 
 FAKED_PREFIXES = (
@@ -608,8 +782,14 @@ def fake_response(method, path, headers, body, c, local_ip=""):
             it = evt.get("infoType")
             if it == 20001:
                 STATE["last_status"] = evt.get("data")
+                STATE["last_status_at"] = int(time.time() * 1000)
+                save_state()
+            elif it == 21015:
+                STATE["material_status"] = evt.get("data")
+                STATE["material_status_at"] = int(time.time() * 1000)
                 save_state()
             if it:
+                pwa_publish()
                 forward_to_apps(
                     it, params["data"][0],
                     event=10 if path.startswith("/clean/cmd/response") else 4,
@@ -813,6 +993,8 @@ def http_loop(conn, peer, first_chunk, tls_info=""):
                 buf += chunk
             body, buf = buf[:clen], buf[clen:]
             m, p = method.decode(), path.decode("latin1")
+            if pwa_handle_http(conn, m, p, headers, body, peer):
+                return
             c = cfg()
             relay_forced = any(p.startswith(x) for x in (c.get("relay_paths") or []))
             faked = (any(p.startswith(x) for x in FAKED_PREFIXES) or "cacert" in p) and not relay_forced
@@ -983,6 +1165,7 @@ def push_local(conn, peer, first_chunk):
                 if is_robot:
                     ROBOT_PUSH["conn"] = conn
                     ROBOT_PUSH["seq"] = seq_state
+                    pwa_publish()
                     log(f"PUSH {peer} -> robot login accepted; command channel armed")
                 else:
                     with APP_PUSH_LOCK:
@@ -1055,6 +1238,7 @@ def push_local(conn, peer, first_chunk):
         stop.set()
         if ROBOT_PUSH.get("conn") is conn:
             ROBOT_PUSH["conn"] = None
+            pwa_publish()
             log(f"PUSH {peer} robot command channel disarmed")
         with APP_PUSH_LOCK:
             if conn in APP_PUSH_CLIENTS:
@@ -1125,7 +1309,7 @@ def raw_handle(conn, peer, first_chunk):
 
 # ------------------------------------------------------------- TLS + mux
 
-HTTP_METHODS = (b"GET ", b"POST", b"PUT ", b"HEAD", b"DELETE", b"OPTIONS")
+HTTP_METHODS = (b"GET ", b"POST", b"PUT ", b"HEAD", b"DELE", b"OPTI")
 
 
 def make_ssl_ctxs():

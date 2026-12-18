@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f4f6f2">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="360 Local">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'self'">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon-192.png">
+  <link rel="apple-touch-icon" href="icon-180.png">
+  <link rel="stylesheet" href="styles.css">
+  <title>360 Local</title>
+</head>
+<body>
+  <section id="login-view" class="login-view" hidden>
+    <div class="login-card">
+      <div class="brand-mark" aria-hidden="true"><span></span></div>
+      <p class="eyebrow">PRIVATE ROBOT CONTROL</p>
+      <h1>360 Local</h1>
+      <p class="login-copy">Connect to your vacuum through your own cloud.</p>
+      <form id="login-form">
+        <label for="token">Access token</label>
+        <input id="token" name="token" type="password" autocomplete="current-password" required autofocus>
+        <button class="primary-button" type="submit">Connect</button>
+        <p id="login-error" class="form-error" role="alert"></p>
+      </form>
+    </div>
+  </section>
+
+  <div id="app" hidden>
+    <header class="topbar">
+      <a class="brand" href="./" aria-label="360 Local home">
+        <div class="brand-mark small" aria-hidden="true"><span></span></div>
+        <span>360 Local</span>
+      </a>
+      <button id="logout" class="text-button" type="button">Log out</button>
+    </header>
+
+    <main>
+      <section class="hero-card">
+        <div class="hero-heading">
+          <div>
+            <p class="eyebrow">YOUR VACUUM</p>
+            <h1 id="robot-name">360 S7</h1>
+          </div>
+          <span id="online-badge" class="status-badge"><span></span>Offline</span>
+        </div>
+
+        <div class="robot-stage" aria-hidden="true">
+          <div class="robot-shadow"></div>
+          <div class="robot-disc">
+            <div class="robot-lidar"></div>
+            <div class="robot-line"></div>
+            <div class="robot-button"></div>
+          </div>
+        </div>
+
+        <div class="current-state">
+          <h2 id="state-title">Waiting for robot</h2>
+          <p id="last-updated">No status received yet</p>
+        </div>
+
+        <div class="metrics">
+          <div class="metric">
+            <span class="metric-label">Battery</span>
+            <strong id="battery">—</strong>
+          </div>
+          <div class="metric">
+            <span class="metric-label">Cleaning time</span>
+            <strong id="clean-time">—</strong>
+          </div>
+          <div class="metric">
+            <span class="metric-label">Cleaned area</span>
+            <strong id="clean-area">—</strong>
+          </div>
+        </div>
+      </section>
+
+      <section class="section-block" aria-labelledby="controls-title">
+        <div class="section-heading">
+          <h2 id="controls-title">Controls</h2>
+          <span id="connection-note">Connecting</span>
+        </div>
+        <div class="controls-grid">
+          <button class="control-button start" data-action="start" type="button" disabled>
+            <span class="control-icon" aria-hidden="true">▶</span>
+            <span>Start</span>
+          </button>
+          <button class="control-button" data-action="pause" type="button" disabled>
+            <span class="control-icon pause-icon" aria-hidden="true"></span>
+            <span>Pause</span>
+          </button>
+          <button class="control-button" data-action="dock" type="button" disabled>
+            <span class="control-icon dock-icon" aria-hidden="true"></span>
+            <span>Dock</span>
+          </button>
+        </div>
+        <button class="find-button" data-action="find" type="button" disabled>
+          <span aria-hidden="true">◎</span> Find my robot
+        </button>
+      </section>
+
+      <section class="section-block" aria-labelledby="consumables-title">
+        <div class="section-heading">
+          <h2 id="consumables-title">Consumables</h2>
+          <span>Estimated remaining</span>
+        </div>
+        <div class="consumables-card">
+          <div class="consumable" data-part="mainBrush">
+            <div class="consumable-heading"><span>Main brush</span><strong>—</strong></div>
+            <progress max="100" value="0" aria-label="Main brush remaining"></progress>
+            <span class="consumable-time">Waiting for report</span>
+          </div>
+          <div class="consumable" data-part="sideBrush">
+            <div class="consumable-heading"><span>Side brush</span><strong>—</strong></div>
+            <progress max="100" value="0" aria-label="Side brush remaining"></progress>
+            <span class="consumable-time">Waiting for report</span>
+          </div>
+          <div class="consumable" data-part="filter">
+            <div class="consumable-heading"><span>Filter</span><strong>—</strong></div>
+            <progress max="100" value="0" aria-label="Filter remaining"></progress>
+            <span class="consumable-time">Waiting for report</span>
+          </div>
+        </div>
+      </section>
+
+      <section class="lifetime-card" aria-label="Lifetime cleaning statistics">
+        <div><span>Total area</span><strong id="total-area">—</strong></div>
+        <div><span>Total time</span><strong id="total-time">—</strong></div>
+      </section>
+      <p class="local-note">Controlled by your local cloud. Live updates arrive automatically.</p>
+    </main>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <script src="app.js" defer></script>
+</body>
+</html>

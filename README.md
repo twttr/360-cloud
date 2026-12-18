@@ -12,6 +12,7 @@ For a complete from-scratch walkthrough, follow [TUTORIAL.md](TUTORIAL.md).
 - Cleaning, pause, docking, settings, and reboot commands
 - Live status, cleaning maps, consumables, and command responses
 - Official iOS app device control, battery percentage, and live map
+- Installable local PWA with live status, battery, consumables, and basic controls
 - Remote app access through Tailscale
 - Firmware-update blocking and optional relay to the real 360 cloud
 
@@ -73,6 +74,17 @@ the hostname. A certificate issued for your Tailscale hostname works.
 
 See [fakecloud/README.md](fakecloud/README.md) for architecture, app credentials,
 certificate renewal, command injection, troubleshooting, and rollback.
+
+## Local PWA
+
+Set `PWA_TOKEN` in `fakecloud/.env` to a random token generated with
+`openssl rand -hex 32`, then recreate the container. Open
+`https://<nas>.<tailnet>.ts.net/pwa/` through Tailscale and enter that token.
+On iOS, use **Share → Add to Home Screen** to install it.
+
+The first PWA milestone includes live robot status, battery, cleaning metrics,
+consumables, start, pause, dock, and find-robot. It uses a separate local login
+and does not need the official app's session credentials.
 
 ## Official app login
 

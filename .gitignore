@@ -17,6 +17,8 @@ fakecloud/*
 !fakecloud/fakecloud.py
 !fakecloud/ios_config_*.json
 !fakecloud/modelalias.json
+!fakecloud/pwa
+!fakecloud/pwa/*
 !fakecloud/tailnet-dnat.sh
 
 # Local state, credentials, certificates, and private keys stay untracked.

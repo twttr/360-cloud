@@ -83,6 +83,8 @@ nano .env
 
 Example values are placeholders. Replace all of them with your own values,
 especially `FAKE_IP`, `TAILNET_IP`, `ROBOT_SN`, `APP_QID`, and the LAN settings.
+Generate a private PWA token with `openssl rand -hex 32` and set it as
+`PWA_TOKEN`.
 
 The supplied `data/config.json` selects the public certificate, local push
 handling, app forwarding, and OTA blocking. Leave `debug_capture:false` during
@@ -134,6 +136,11 @@ sudo ./tailnet-dnat.sh
 
 Run this script again after every NAS reboot. It forwards Tailscale ports
 80/443 and DNS port 53 to the containers.
+
+To use the local PWA, open `https://<nas>.<tailnet>.ts.net/pwa/` through
+Tailscale and enter `PWA_TOKEN`. It provides live status, battery, cleaning
+metrics, consumables, start, pause, dock, and find-robot. On iOS, use
+**Share → Add to Home Screen** to install it.
 
 ## 7. Redirect the 360 hostnames
 

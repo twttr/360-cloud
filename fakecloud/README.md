@@ -34,6 +34,8 @@ Copy `.env.example` to `.env` and set:
 - `TAILNET_IP`: the NAS Tailscale IPv4 address
 - `ROBOT_SN`: robot serial number
 - `APP_QID`: numeric 360 account ID
+- `PWA_TOKEN`: private access token for the PWA; generate it with
+  `openssl rand -hex 32`
 
 Copy `config.example.json` to `data/config.json`. The configuration is re-read
 on new connections. Important settings include:
@@ -89,6 +91,24 @@ NAS web interface remains available through its LAN address.
 Configure Tailscale Split DNS for `360.cn` to use `TAILNET_IP`. On the LAN,
 rewrite `q.smart.360.cn`, `smart.360.cn`, `mdm.openapi.360.cn`, and
 `ota5.jia.360.cn` to `FAKE_IP` using your router or DNS provider.
+
+## Local PWA
+
+Open `https://<nas>.<tailnet>.ts.net/pwa/` through Tailscale. The PWA provides
+live status, battery, cleaning metrics, consumables, start, pause, dock, and
+find-robot. On iOS, use **Share → Add to Home Screen** to install it.
+
+Set `PWA_TOKEN` before using it. The token is exchanged for an HTTP-only,
+Secure, same-site cookie. Static app files are public; status, events, and
+commands require authentication. The browser API is under `/pwa/api/`:
+
+- `GET /status`: current status and consumables
+- `POST /command` with `{"action":"start|pause|dock|find"}`: whitelisted
+  robot commands
+- `GET /events`: Server-Sent Events carrying live status snapshots
+- `POST /session` and `DELETE /session`: log in and out
+
+The PWA does not use the official account's `pushKey` or SID.
 
 ## Official iOS app
 

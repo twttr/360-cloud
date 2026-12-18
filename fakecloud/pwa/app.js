@@ -1,0 +1,241 @@
+const app = document.querySelector("#app");
+const loginView = document.querySelector("#login-view");
+const loginForm = document.querySelector("#login-form");
+const loginError = document.querySelector("#login-error");
+const commandButtons = [...document.querySelectorAll("[data-action]")];
+const connectionNote = document.querySelector("#connection-note");
+const toast = document.querySelector("#toast");
+const lifetimes = { mainBrush: 300, sideBrush: 200, filter: 150 };
+let eventSource;
+let toastTimer;
+let latestSnapshot;
+let commandPending = false;
+
+async function api(path, options = {}) {
+  const response = await fetch(path, {
+    credentials: "same-origin",
+    ...options,
+    headers: { "Content-Type": "application/json", ...options.headers }
+  });
+  let payload = {};
+  try {
+    payload = await response.json();
+  } catch {
+    payload = { error: "Unexpected server response" };
+  }
+  if (!response.ok) {
+    const error = new Error(payload.error || `Request failed (${response.status})`);
+    error.status = response.status;
+    throw error;
+  }
+  return payload;
+}
+
+function showLogin(message = "") {
+  closeEvents();
+  app.hidden = true;
+  loginView.hidden = false;
+  loginError.textContent = message;
+  document.querySelector("#token").focus();
+}
+
+function showApp() {
+  loginView.hidden = true;
+  app.hidden = false;
+  loginError.textContent = "";
+  connectEvents();
+}
+
+function showToast(message) {
+  clearTimeout(toastTimer);
+  toast.textContent = message;
+  toast.classList.add("visible");
+  toastTimer = setTimeout(() => toast.classList.remove("visible"), 2800);
+}
+
+function number(value) {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+function duration(seconds, compact = false) {
+  const value = number(seconds);
+  if (value === null) return "—";
+  const totalMinutes = Math.max(0, Math.round(value / 60));
+  const hours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+  if (compact) return hours ? `${hours}h ${minutes}m` : `${minutes}m`;
+  return hours ? `${hours} hr ${minutes} min` : `${minutes} min`;
+}
+
+function area(value) {
+  const parsed = number(value);
+  return parsed === null ? "—" : `${parsed.toLocaleString(undefined, { maximumFractionDigits: 1 })} m²`;
+}
+
+function stateLabel(snapshot) {
+  const status = snapshot.status || {};
+  if (!snapshot.online) return "Robot is offline";
+  if (!Object.keys(status).length) return "Connected";
+  const errors = Array.isArray(status.errorState) ? status.errorState.filter(Boolean) : [];
+  if (errors.length) return "Attention needed";
+  const mode = status.mode ?? status.workState ?? status.state;
+  if (typeof mode === "string" && mode) {
+    return mode.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/^./, letter => letter.toUpperCase());
+  }
+  const modes = {
+    0: "Ready",
+    1: "Cleaning",
+    2: "Paused",
+    3: "Returning to dock",
+    4: "Charging",
+    5: "Charged"
+  };
+  return modes[mode] || "Ready";
+}
+
+function relativeTime(timestamp) {
+  const value = number(timestamp);
+  if (!value) return "No status received yet";
+  const seconds = Math.max(0, Math.round((Date.now() - value) / 1000));
+  if (seconds < 10) return "Updated just now";
+  if (seconds < 60) return `Updated ${seconds} seconds ago`;
+  return `Updated ${Math.floor(seconds / 60)} min ago`;
+}
+
+function updateConsumables(consumables) {
+  Object.entries(lifetimes).forEach(([part, lifetimeHours]) => {
+    const row = document.querySelector(`[data-part="${part}"]`);
+    const seconds = number(consumables[part]);
+    if (seconds === null) return;
+    const remainingHours = Math.max(0, seconds / 3600);
+    const percentage = Math.max(0, Math.min(100, Math.round(remainingHours / lifetimeHours * 100)));
+    row.querySelector("strong").textContent = `${percentage}%`;
+    row.querySelector("progress").value = percentage;
+    row.querySelector(".consumable-time").textContent = `${Math.round(remainingHours)} hours remaining`;
+    row.classList.toggle("low", percentage <= 15);
+  });
+}
+
+function render(snapshot) {
+  latestSnapshot = snapshot;
+  const status = snapshot.status || {};
+  const online = Boolean(snapshot.online);
+  const battery = number(status.elecReal ?? status.elec);
+  document.querySelector("#robot-name").textContent = snapshot.robot?.model || "360 S7";
+  const badge = document.querySelector("#online-badge");
+  badge.classList.toggle("online", online);
+  badge.innerHTML = `<span></span>${online ? "Online" : "Offline"}`;
+  document.querySelector("#state-title").textContent = stateLabel(snapshot);
+  document.querySelector("#last-updated").textContent = relativeTime(snapshot.updatedAt);
+  document.querySelector("#battery").textContent = battery === null ? "—" : `${Math.round(battery)}%`;
+  document.querySelector("#clean-time").textContent = duration(status.cleanTime, true);
+  document.querySelector("#clean-area").textContent = area(status.cleanArea);
+  document.querySelector("#total-area").textContent = area(status.allArea);
+  document.querySelector("#total-time").textContent = duration(status.allTime, true);
+  updateConsumables(snapshot.consumables || {});
+  commandButtons.forEach(button => {
+    button.disabled = !online || commandPending;
+  });
+}
+
+async function refresh() {
+  try {
+    render(await api("api/status"));
+  } catch (error) {
+    if (error.status === 401 || error.status === 503) {
+      showLogin(error.status === 503 ? error.message : "Your session has expired. Enter the access token again.");
+    }
+  }
+}
+
+function closeEvents() {
+  if (eventSource) eventSource.close();
+  eventSource = undefined;
+}
+
+function connectEvents() {
+  closeEvents();
+  connectionNote.textContent = "Connecting";
+  eventSource = new EventSource("api/events");
+  eventSource.addEventListener("open", () => {
+    connectionNote.textContent = "Live updates";
+  });
+  eventSource.addEventListener("status", event => {
+    render(JSON.parse(event.data));
+    connectionNote.textContent = "Live updates";
+  });
+  eventSource.addEventListener("error", () => {
+    connectionNote.textContent = "Reconnecting";
+  });
+}
+
+loginForm.addEventListener("submit", async event => {
+  event.preventDefault();
+  const submit = loginForm.querySelector("button");
+  const token = document.querySelector("#token").value;
+  submit.disabled = true;
+  loginError.textContent = "";
+  try {
+    await api("api/session", { method: "POST", body: JSON.stringify({ token }) });
+    loginForm.reset();
+    showApp();
+    await refresh();
+  } catch (error) {
+    loginError.textContent = error.message;
+  } finally {
+    submit.disabled = false;
+  }
+});
+
+document.querySelector("#logout").addEventListener("click", async () => {
+  try {
+    await api("api/session", { method: "DELETE" });
+  } finally {
+    showLogin();
+  }
+});
+
+commandButtons.forEach(button => {
+  button.addEventListener("click", async () => {
+    const action = button.dataset.action;
+    const labels = { start: "Cleaning started", pause: "Pause command sent", dock: "Returning to dock", find: "Location sound requested" };
+    commandPending = true;
+    commandButtons.forEach(item => { item.disabled = true; });
+    try {
+      await api("api/command", { method: "POST", body: JSON.stringify({ action }) });
+      showToast(labels[action]);
+    } catch (error) {
+      if (error.status === 401) {
+        showLogin("Your session has expired. Enter the access token again.");
+      } else {
+        showToast(error.message);
+        if (latestSnapshot) render(latestSnapshot);
+      }
+    } finally {
+      commandPending = false;
+      if (latestSnapshot) render(latestSnapshot);
+    }
+  });
+});
+
+setInterval(() => {
+  if (latestSnapshot && !app.hidden) {
+    document.querySelector("#last-updated").textContent = relativeTime(latestSnapshot.updatedAt);
+  }
+}, 10000);
+
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", () => navigator.serviceWorker.register("sw.js"));
+}
+
+api("api/session")
+  .then(session => {
+    if (session.authenticated) {
+      showApp();
+      refresh();
+    } else {
+      showLogin();
+    }
+  })
+  .catch(error => showLogin(error.message));
