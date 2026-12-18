@@ -668,7 +668,8 @@ def pwa_handle_http(conn, method, path, headers, body, peer):
             if not ROBOT_PUSH.get("conn"):
                 return json_response(409, {"error": "Robot is offline"})
             taskid = secrets.token_hex(8)
-            if not send_robot_command("26100", area_setting, usid="pwa", taskid=taskid):
+            data = {"cleanId": clean_id, "areaSetting": area_setting}
+            if not send_robot_command("26100", data, usid="pwa", taskid=taskid):
                 return json_response(503, {"error": "Command could not be sent"})
             log(f"   PWA room cleaning requested: cleanId={clean_id} rooms={room_ids}")
             return json_response(202, {"accepted": True, "taskid": taskid, "roomIds": room_ids})
@@ -954,10 +955,15 @@ def fake_response(method, path, headers, body, c, local_ip=""):
                                               "Succeeded" if ok else "Kehrroboter ist offline")
     if path.startswith("/clean/record/setAreaAndCleaning"):
         taskid = params.get("taskid", [""])[0] or secrets.token_hex(8)
-        area_setting = params.get("areaSetting", [""])[0]
+        clean_id = params.get("cleanId", [""])[0]
+        try:
+            area_setting = json.loads(params.get("areaSetting", [""])[0])
+        except ValueError:
+            return 200, "application/json", jbody(100, {"taskid": taskid}, "Invalid areaSetting")
         if not ROBOT_PUSH.get("conn"):
             return 200, "application/json", jbody(212, {"taskid": taskid}, "Kehrroboter ist offline")
-        ok = send_robot_command("26100", area_setting, usid="app", taskid=taskid)
+        data = {"cleanId": clean_id, "areaSetting": area_setting}
+        ok = send_robot_command("26100", data, usid="app", taskid=taskid)
         log(f"   app room cleaning: cleanId={params.get('cleanId', [''])[0]} -> {'sent' if ok else 'FAILED'}")
         return 200, "application/json", jbody(0 if ok else 212,
                                               {"taskid": taskid},
