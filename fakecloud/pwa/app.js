@@ -252,10 +252,12 @@ async function loadMap() {
   note.textContent = loadedMapAt ? "Checking for a newer map…" : "Requesting map…";
   try {
     const documentData = await api("api/map");
-    vacuumMap.setData(documentData);
+    const previous = vacuumMap.document;
+    const preserveView = previous && previous.mapId === documentData.mapId
+      && previous.cleanId === documentData.cleanId;
     document.querySelector("#map-empty").hidden = true;
     document.querySelector("#map-view").hidden = false;
-    vacuumMap.fit();
+    vacuumMap.setData(documentData, Boolean(preserveView));
     vacuumMap.updateStatus(latestSnapshot?.status, latestSnapshot?.track);
     loadedMapAt = latestSnapshot?.mapUpdatedAt || Date.now();
     note.textContent = "Tap a room for selective cleaning · Drag to pan";

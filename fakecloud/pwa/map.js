@@ -16,7 +16,16 @@ class VacuumMap {
     this.bindGestures();
   }
 
-  setData(document) {
+  setData(document, preserveView = false) {
+    const previous = preserveView && this.image ? {
+      width: this.width,
+      resolution: this.resolution,
+      xMin: this.xMin,
+      yMin: this.yMin,
+      scale: this.scale,
+      offsetX: this.offsetX,
+      offsetY: this.offsetY
+    } : null;
     this.document = document;
     this.width = Number(document.width);
     this.height = Number(document.height);
@@ -26,7 +35,17 @@ class VacuumMap {
     this.cells = this.decode(document.map);
     this.rooms = this.prepareRooms(document.smartArea?.value);
     this.image = this.makeImage();
-    this.fit();
+    if (!previous) {
+      this.fit();
+      return;
+    }
+    this.scale = previous.scale * this.resolution / previous.resolution;
+    const referenceX = previous.width * previous.scale + previous.offsetX;
+    const updatedReferenceX = this.width - (previous.xMin - this.xMin) / this.resolution;
+    this.offsetX = referenceX - updatedReferenceX * this.scale;
+    this.offsetY = previous.offsetY
+      - (previous.yMin - this.yMin) / this.resolution * this.scale;
+    this.draw(this.status);
   }
 
   prepareRooms(rooms) {

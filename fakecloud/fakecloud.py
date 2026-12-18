@@ -772,12 +772,12 @@ def prepare_zone_cleaning(zones, repeats):
             raise ValueError("Invalid zone coordinates")
         x1, y1, x2, y2 = (round(value) for value in zone)
         left, right = sorted((x1, x2))
-        bottom, top = sorted((y1, y2))
-        if right - left < 250 or top - bottom < 250:
+        top, bottom = sorted((y1, y2))
+        if right - left < 250 or bottom - top < 250:
             raise ValueError("Each zone must be at least 0.25 m wide and high")
-        if right - left > 20000 or top - bottom > 20000:
+        if right - left > 20000 or bottom - top > 20000:
             raise ValueError("Each zone must be smaller than 20 m in both directions")
-        normalized.append([left, bottom, right, top])
+        normalized.append([left, top, right, bottom])
     try:
         with open(MAP_FILE) as f:
             document = json.load(f)
@@ -792,29 +792,29 @@ def prepare_zone_cleaning(zones, repeats):
 def start_zone_cleaning(zones, repeats, usid, taskid):
     map_id, normalized, repeats = prepare_zone_cleaning(zones, repeats)
     areas = []
-    for index, (left, bottom, right, top) in enumerate(normalized):
-        areas.append({
-            "vertexs": [[left, bottom], [left, top], [right, top], [right, bottom]],
-            "active": "normal",
-            "name": f"Area {index + 1}",
-            "tag": "",
+    for index, (left, top, right, bottom) in enumerate(normalized):
+        area = {
+            "active": "depth",
+            "forbidType": "all",
+            "vertexs": [[right, top], [left, top], [left, bottom], [right, bottom]],
             "id": index + 1,
-            "mode": "default",
-            "cleanTimes": repeats,
-        })
+            "tag": "",
+            "name": f"rect{index + 1}",
+            "relativeRoom": -1,
+        }
+        if repeats == 2:
+            area["cleanTimes"] = repeats
+        areas.append(area)
     payload = {
         "cmds": [
             {"infoType": "21023", "data": {
                 "mapId": map_id, "cleanId": [-2], "extraAreas": areas,
-                "cleanTimes": repeats,
             }},
-            {"infoType": "21005", "data": {
-                "mode": "reAppointClean", "globalCleanTimes": repeats,
-            }},
+            {"infoType": "21005", "data": {"mode": "reAppointClean"}},
         ],
         "mainCmds": ["21005"],
     }
-    return send_robot_command("30000", payload, usid=usid, taskid=taskid, raw=True)
+    return send_robot_command("30000", payload, usid=usid, taskid=taskid)
 
 
 def validate_schedule(request):
