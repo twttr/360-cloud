@@ -281,7 +281,7 @@ class VacuumMap {
     context.restore();
   }
 
-  startTrackAnimation(fromSegment = 0) {
+  startTrackAnimation(fromSegment = 0, animationDuration) {
     if (this.trackAnimation?.frame) cancelAnimationFrame(this.trackAnimation.frame);
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
       this.trackAnimation = null;
@@ -292,7 +292,9 @@ class VacuumMap {
     this.trackAnimation = {
       fromSegment,
       startedAt: performance.now(),
-      duration: Math.min(1600, 300 + (segments - fromSegment) * 40)
+      duration: Number.isFinite(animationDuration) && animationDuration > 0
+        ? animationDuration
+        : Math.min(1600, 300 + (segments - fromSegment) * 40)
     };
     const step = () => {
       if (!this.trackAnimation) return;
@@ -382,7 +384,7 @@ class VacuumMap {
     this.drawMarker(robot, "#276749", Number(status.phi) / 1000 - Math.PI);
   }
 
-  updateStatus(status, track) {
+  updateStatus(status, track, animationDuration) {
     const previousTrack = this.track;
     this.status = status || {};
     if (Array.isArray(track)) this.track = track;
@@ -394,7 +396,7 @@ class VacuumMap {
       const appended = previousTrack.length > 1 && this.track.length === previousTrack.length + 1
         && previousLast?.[0] === this.track.at(-2)?.[0]
         && previousLast?.[1] === this.track.at(-2)?.[1];
-      this.startTrackAnimation(appended ? previousTrack.length - 1 : 0);
+      this.startTrackAnimation(appended ? previousTrack.length - 1 : 0, animationDuration);
     } else if (!this.trackAnimation) {
       this.draw(this.status);
     }

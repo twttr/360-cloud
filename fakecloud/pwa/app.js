@@ -259,6 +259,10 @@ async function loadHistory() {
   }
 }
 
+function historyPlaybackDuration(detail) {
+  return Math.min(30000, Math.max(10000, (number(detail.cleanTime) || 0) * 10));
+}
+
 async function openHistory(recordId, button) {
   button.disabled = true;
   try {
@@ -273,7 +277,7 @@ async function openHistory(recordId, button) {
     document.querySelector("#history-dialog-time").textContent = duration(detail.cleanTime, true);
     historyMap.setData(detail.map);
     historyMap.updateStatus({ pos: track.at(-1) }, []);
-    historyMap.updateStatus({ pos: track.at(-1) }, track);
+    historyMap.updateStatus({ pos: track.at(-1) }, track, historyPlaybackDuration(detail));
     document.querySelector("#history-replay").disabled = track.length < 2;
     historyDialog.showModal();
     historyMap.fit();
@@ -407,7 +411,9 @@ document.querySelector("#history-replay").addEventListener("click", () => {
   if (!activeHistory) return;
   const track = activeHistory.track || [];
   historyMap.updateStatus({ pos: track.at(-1) }, []);
-  requestAnimationFrame(() => historyMap.updateStatus({ pos: track.at(-1) }, track));
+  requestAnimationFrame(() => historyMap.updateStatus(
+    { pos: track.at(-1) }, track, historyPlaybackDuration(activeHistory)
+  ));
 });
 historyDialog.addEventListener("close", () => {
   if (historyMap.trackAnimation?.frame) cancelAnimationFrame(historyMap.trackAnimation.frame);
