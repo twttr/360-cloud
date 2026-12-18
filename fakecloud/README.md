@@ -95,11 +95,12 @@ rewrite `q.smart.360.cn`, `smart.360.cn`, `mdm.openapi.360.cn`, and
 ## Local PWA
 
 Open `https://<nas>.<tailnet>.ts.net/pwa/` through Tailscale. The PWA provides
-live status, battery, cleaning metrics, and an interactive map with room names
-and the robot's live position. Rooms can be selected in cleaning order for a
-selective clean. Consumables, whole-home start, pause, dock, and find-robot are
-also included. Maps can be panned and zoomed with touch gestures. On iOS, use
-**Share → Add to Home Screen** to install it.
+live status, battery, cleaning metrics, and an interactive map with room names,
+the robot's live position, and its cleaning trail. Rooms can be selected in
+cleaning order for a selective clean. Consumables, whole-home start, pause, dock,
+and find-robot are also included. The responsive layout supports phone and
+desktop screens; the map always fits the available space and can be panned. On
+iOS, use **Share → Add to Home Screen** to install it.
 
 Set `PWA_TOKEN` before using it. The token is exchanged for an HTTP-only,
 Secure, same-site cookie. Static app files are public; status, events, and

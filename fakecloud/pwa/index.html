@@ -79,7 +79,7 @@
         </div>
       </section>
 
-      <section class="section-block" aria-labelledby="map-title">
+      <section class="section-block map-section" aria-labelledby="map-title">
         <div class="section-heading">
           <h2 id="map-title">Live map</h2>
           <button id="map-refresh" class="map-refresh" type="button">Refresh</button>
@@ -90,12 +90,7 @@
             <span>The map will appear when the robot reports one.</span>
           </div>
           <div id="map-view" class="map-view" hidden>
-            <canvas id="map-canvas" role="img" aria-label="Vacuum map with live robot position. Drag to pan, pinch or scroll to zoom, and double-tap to fit."></canvas>
-            <div class="map-zoom" aria-label="Map zoom controls">
-              <button id="map-zoom-in" type="button" aria-label="Zoom in">+</button>
-              <button id="map-fit" type="button" aria-label="Fit map to screen">⌂</button>
-              <button id="map-zoom-out" type="button" aria-label="Zoom out">−</button>
-            </div>
+            <canvas id="map-canvas" role="img" aria-label="Vacuum map with room names, cleaning trail, and live robot position. Drag to pan."></canvas>
           </div>
         </div>
         <p id="map-note" class="map-note" aria-live="polite"></p>
@@ -115,7 +110,7 @@
         </div>
       </section>
 
-      <section class="section-block" aria-labelledby="controls-title">
+      <section class="section-block controls-section" aria-labelledby="controls-title">
         <div class="section-heading">
           <h2 id="controls-title">Controls</h2>
           <span id="connection-note">Connecting</span>
@@ -139,7 +134,7 @@
         </button>
       </section>
 
-      <section class="section-block" aria-labelledby="consumables-title">
+      <section class="section-block consumables-section" aria-labelledby="consumables-title">
         <div class="section-heading">
           <h2 id="consumables-title">Consumables</h2>
           <span>Estimated remaining</span>

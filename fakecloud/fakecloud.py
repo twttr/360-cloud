@@ -41,6 +41,7 @@ CERT_LE KEY_LE (default /tmp/ts_cert/...) INJECT_FILE PUSHKEY_FILE LOGDIR
 import copy
 import datetime
 import json
+import math
 import os
 import queue
 import secrets
@@ -485,6 +486,30 @@ PWA_STATIC = {
 }
 
 
+def update_track(status):
+    position = status.get("pos")
+    clean_id = status.get("cleanId")
+    if (not clean_id or not isinstance(position, list) or len(position) < 2
+            or any(not isinstance(value, (int, float)) or isinstance(value, bool)
+                   or not math.isfinite(value) for value in position[:2])):
+        return
+    point = [int(value) if float(value).is_integer() else value for value in position[:2]]
+    previous = STATE.get("last_status") or {}
+    track = STATE.get("track") or {}
+    clean_time = status.get("cleanTime")
+    previous_time = previous.get("cleanTime")
+    restarted = (isinstance(clean_time, (int, float))
+                 and isinstance(previous_time, (int, float))
+                 and clean_time < previous_time)
+    if track.get("cleanId") != clean_id or restarted:
+        track = {"cleanId": clean_id, "points": []}
+    points = track.setdefault("points", [])
+    if not points or points[-1] != point:
+        points.append(point)
+        del points[:-10000]
+    STATE["track"] = track
+
+
 def pwa_snapshot():
     return {
         "online": ROBOT_PUSH.get("conn") is not None,
@@ -494,6 +519,7 @@ def pwa_snapshot():
             "version": STATE.get("version"),
         },
         "status": STATE.get("last_status") or {},
+        "track": (STATE.get("track") or {}).get("points", []),
         "consumables": STATE.get("material_status") or {},
         "updatedAt": STATE.get("last_status_at"),
         "mapUpdatedAt": STATE.get("map_updated_at"),
@@ -878,7 +904,10 @@ def fake_response(method, path, headers, body, c, local_ip=""):
             if it == 20002:
                 store_map(evt.get("data"))
             if it == 20001:
-                STATE["last_status"] = evt.get("data")
+                status = evt.get("data")
+                if isinstance(status, dict):
+                    update_track(status)
+                STATE["last_status"] = status
                 STATE["last_status_at"] = int(time.time() * 1000)
                 save_state()
             elif it == 21015:

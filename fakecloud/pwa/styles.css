@@ -415,34 +415,6 @@ p {
   cursor: grabbing;
 }
 
-.map-zoom {
-  position: absolute;
-  right: 12px;
-  bottom: 12px;
-  display: flex;
-  overflow: hidden;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  background: rgba(255, 255, 255, 0.92);
-  box-shadow: 0 3px 12px rgba(31, 54, 39, 0.08);
-}
-
-.map-zoom button {
-  width: 39px;
-  height: 39px;
-  padding: 0;
-  border: 0;
-  color: var(--green);
-  background: transparent;
-  font-size: 20px;
-  cursor: pointer;
-  touch-action: manipulation;
-}
-
-.map-zoom button + button {
-  border-left: 1px solid var(--line);
-}
-
 .map-note {
   min-height: 16px;
   margin: 9px 5px 0;
@@ -862,6 +834,70 @@ p {
 
   .control-button {
     min-height: 124px;
+  }
+}
+
+@media (min-width: 960px) {
+  .topbar {
+    width: min(100% - 64px, 1280px);
+  }
+
+  main {
+    display: grid;
+    grid-template-columns: minmax(300px, 0.8fr) minmax(0, 1.4fr);
+    grid-template-areas:
+      "hero map"
+      "controls map"
+      "consumables map"
+      "lifetime map"
+      "note note";
+    gap: 28px 36px;
+    width: min(100% - 64px, 1280px);
+  }
+
+  main > .section-block,
+  .lifetime-card,
+  .local-note {
+    margin-top: 0;
+  }
+
+  .hero-card {
+    grid-area: hero;
+    padding: 28px;
+  }
+
+  .map-section {
+    grid-area: map;
+    align-self: start;
+  }
+
+  .controls-section {
+    grid-area: controls;
+  }
+
+  .consumables-section {
+    grid-area: consumables;
+  }
+
+  .lifetime-card {
+    grid-area: lifetime;
+  }
+
+  .local-note {
+    grid-area: note;
+  }
+
+  .robot-stage {
+    height: 200px;
+  }
+
+  .map-view {
+    height: clamp(500px, calc(100dvh - 180px), 780px);
+    min-height: 500px;
+  }
+
+  .control-button {
+    min-height: 105px;
   }
 }
 

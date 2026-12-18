@@ -83,10 +83,11 @@ Set `PWA_TOKEN` in `fakecloud/.env` to a random token generated with
 On iOS, use **Share → Add to Home Screen** to install it.
 
 The PWA includes live robot status, battery, cleaning metrics, and an interactive
-map with room names and live robot position. Use **Select rooms** to tap rooms in
-cleaning order, adjust or clear the selection, and start a selective clean.
-Consumables, whole-home start, pause, dock, and find-robot are also available.
-It uses a separate local login and does not need the official app's session
+map with room names, live robot position, and a cleaning trail. Use **Select
+rooms** to tap rooms in cleaning order, adjust or clear the selection, and start
+a selective clean. Consumables, whole-home start, pause, dock, and find-robot are
+also available. Its responsive layout supports phones and desktop screens. It
+uses a separate local login and does not need the official app's session
 credentials.
 
 ## Official app login

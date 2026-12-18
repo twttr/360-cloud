@@ -161,7 +161,7 @@ function updateRoomControls() {
   vacuumMap.setRoomSelection(selectedRooms, roomSelectionMode);
   document.querySelector("#map-note").textContent = roomSelectionMode
     ? "Tap rooms in the order you want them cleaned"
-    : "Drag to pan · Pinch or scroll to zoom";
+    : "Tap a room for selective cleaning · Drag to pan";
 }
 
 function toggleRoom(roomId) {
@@ -191,9 +191,9 @@ async function loadMap() {
     document.querySelector("#map-empty").hidden = true;
     document.querySelector("#map-view").hidden = false;
     vacuumMap.fit();
-    vacuumMap.updateStatus(latestSnapshot?.status);
+    vacuumMap.updateStatus(latestSnapshot?.status, latestSnapshot?.track);
     loadedMapAt = latestSnapshot?.mapUpdatedAt || Date.now();
-    note.textContent = "Drag to pan · Pinch or scroll to zoom";
+    note.textContent = "Tap a room for selective cleaning · Drag to pan";
     updateRoomControls();
   } catch (error) {
     if (error.status === 401) {
@@ -226,7 +226,7 @@ function render(snapshot) {
   document.querySelector("#total-area").textContent = area(status.allArea);
   document.querySelector("#total-time").textContent = duration(status.allTime, true);
   updateConsumables(snapshot.consumables || {});
-  vacuumMap.updateStatus(status);
+  vacuumMap.updateStatus(status, snapshot.track);
   if (!mapRequested || (snapshot.mapUpdatedAt && snapshot.mapUpdatedAt !== loadedMapAt)) {
     loadMap();
   }
@@ -268,9 +268,6 @@ function connectEvents() {
 }
 
 document.querySelector("#map-refresh").addEventListener("click", loadMap);
-document.querySelector("#map-zoom-in").addEventListener("click", () => vacuumMap.zoom(1.25));
-document.querySelector("#map-zoom-out").addEventListener("click", () => vacuumMap.zoom(0.8));
-document.querySelector("#map-fit").addEventListener("click", () => vacuumMap.fit());
 document.querySelector("#room-select-toggle").addEventListener("click", () => {
   roomSelectionMode = !roomSelectionMode;
   updateRoomControls();
