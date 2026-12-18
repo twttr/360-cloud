@@ -165,7 +165,12 @@ function updateRoomControls() {
 }
 
 function toggleRoom(roomId) {
-  if (!roomSelectionMode) return;
+  if (!roomSelectionMode) {
+    roomSelectionMode = true;
+    selectedRooms = [roomId];
+    updateRoomControls();
+    return;
+  }
   const index = selectedRooms.indexOf(roomId);
   if (index >= 0) selectedRooms.splice(index, 1);
   else selectedRooms.push(roomId);

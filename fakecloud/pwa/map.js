@@ -238,6 +238,7 @@ class VacuumMap {
     const width = this.bounds.right - this.bounds.left + 1;
     const height = this.bounds.bottom - this.bounds.top + 1;
     this.scale = Math.min(this.canvas.width / width, this.canvas.height / height) * 0.94;
+    this.fitScale = this.scale;
     this.offsetX = (this.canvas.width - width * this.scale) / 2 - this.bounds.left * this.scale;
     this.offsetY = (this.canvas.height - height * this.scale) / 2 - this.bounds.top * this.scale;
     this.draw();
@@ -321,7 +322,7 @@ class VacuumMap {
 
   zoom(factor, x = this.canvas.width / 2, y = this.canvas.height / 2) {
     const previous = this.scale;
-    this.scale = Math.max(0.25, Math.min(80, this.scale * factor));
+    this.scale = Math.max(this.fitScale || 0.25, Math.min(80, this.scale * factor));
     this.offsetX = x - (x - this.offsetX) * this.scale / previous;
     this.offsetY = y - (y - this.offsetY) * this.scale / previous;
     this.draw(this.status);
@@ -377,7 +378,7 @@ class VacuumMap {
         && this.pointers.size === 1;
       this.pointers.delete(event.pointerId);
       this.gesture = null;
-      if (wasTap && this.selectionMode) {
+      if (wasTap) {
         const room = this.roomAt(event.clientX, event.clientY);
         if (room && this.onRoomTap) this.onRoomTap(room.id);
       }
