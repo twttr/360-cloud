@@ -100,7 +100,8 @@ Open `https://<nas>.<tailnet>.ts.net/pwa/` through Tailscale. The PWA provides
 live status, battery, cleaning metrics, and an interactive map with room names,
 the robot's live position, and its cleaning trail. Rooms can be selected in
 cleaning order for a selective clean. Consumables, whole-home start, pause, dock,
-find-robot, quiet/auto/strong/max suction controls, and a local history of the
+find-robot, quiet/auto/strong/max suction controls, voice volume, LED, carpet
+boost, gentle wall-following settings, and a local history of the
 last 100 completed runs are also included. Map updates arrive automatically and
 new trail segments are drawn with a short animation. Select a history run to open
 its map and replay its trail. New runs retain their maps locally. To import
@@ -131,6 +132,9 @@ commands require authentication. The browser API is under `/pwa/api/`:
 - `POST /command` with `{"action":"start|pause|dock|find"}`: whitelisted
   robot commands
 - `POST /power` with `{"mode":"quiet|auto|strong|max"}`: suction control
+- `POST /settings` with `{"setting":"volume|led|carpetBoost|softAlongWall","value":0}`:
+  device settings through command `21024`; volume accepts integers 0–10 and the
+  other settings accept `0` or `1`
 - `POST /clean-rooms` with `{"roomIds":[2,0,1]}`: clean valid rooms in the
   supplied order. Command `26100` starts cleaning; the robot retrieves the
   selected room configuration from `/clean/record/getAreaSetting`

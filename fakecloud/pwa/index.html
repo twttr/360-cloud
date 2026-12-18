@@ -166,6 +166,40 @@
         </button>
       </section>
 
+      <section class="section-block settings-section" aria-labelledby="settings-title">
+        <div class="section-heading">
+          <h2 id="settings-title">Device settings</h2>
+          <span>Robot preferences</span>
+        </div>
+        <div class="settings-card">
+          <div class="volume-setting">
+            <div class="setting-heading">
+              <label for="volume">Voice volume</label>
+              <output id="volume-value" for="volume">—</output>
+            </div>
+            <input id="volume" type="range" min="0" max="10" step="1" value="0"
+                   aria-describedby="volume-note" disabled>
+            <div class="volume-scale" aria-hidden="true"><span>Mute</span><span>10</span></div>
+            <p id="volume-note">Voice prompts and alerts</p>
+          </div>
+          <div class="setting-row">
+            <div><strong>Robot LED</strong><span>Status light on the vacuum</span></div>
+            <button class="setting-toggle" type="button" data-setting="led"
+                    aria-label="Robot LED" aria-pressed="false" disabled>Off</button>
+          </div>
+          <div class="setting-row">
+            <div><strong>Carpet boost</strong><span>Increase suction on carpets</span></div>
+            <button class="setting-toggle" type="button" data-setting="carpetBoost"
+                    aria-label="Carpet boost" aria-pressed="false" disabled>Off</button>
+          </div>
+          <div class="setting-row">
+            <div><strong>Gentle wall following</strong><span>Slow down when cleaning along walls</span></div>
+            <button class="setting-toggle" type="button" data-setting="softAlongWall"
+                    aria-label="Gentle wall following" aria-pressed="false" disabled>Off</button>
+          </div>
+        </div>
+      </section>
+
       <section class="section-block consumables-section" aria-labelledby="consumables-title">
         <div class="section-heading">
           <h2 id="consumables-title">Consumables</h2>

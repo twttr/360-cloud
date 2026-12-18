@@ -4,6 +4,9 @@ const loginForm = document.querySelector("#login-form");
 const loginError = document.querySelector("#login-error");
 const commandButtons = [...document.querySelectorAll("[data-action]")];
 const powerButtons = [...document.querySelectorAll("[data-power]")];
+const settingButtons = [...document.querySelectorAll("[data-setting]")];
+const volumeInput = document.querySelector("#volume");
+const volumeValue = document.querySelector("#volume-value");
 const connectionNote = document.querySelector("#connection-note");
 const toast = document.querySelector("#toast");
 const lifetimes = { mainBrush: 300, sideBrush: 200, filter: 150 };
@@ -759,6 +762,19 @@ function render(snapshot) {
     button.disabled = !online || commandPending;
     button.setAttribute("aria-pressed", String(button.dataset.power === power));
   });
+  const volume = number(status.vol);
+  if (volume !== null) {
+    volumeInput.value = String(volume);
+    volumeValue.textContent = `${volume} / 10`;
+  }
+  volumeInput.disabled = !online || commandPending;
+  const settingFields = { led: "led", carpetBoost: "autoBoost", softAlongWall: "soft" };
+  settingButtons.forEach(button => {
+    const enabled = Number(status[settingFields[button.dataset.setting]]) === 1;
+    button.disabled = !online || commandPending;
+    button.textContent = enabled ? "On" : "Off";
+    button.setAttribute("aria-pressed", String(enabled));
+  });
   document.querySelector("#room-clean").disabled = !online || commandPending || !hasCleaningTarget();
   if (restrictionDialog.open) {
     document.querySelector("#restriction-save").disabled = restrictionSaving || !online;
@@ -935,6 +951,32 @@ powerButtons.forEach(button => {
       commandPending = false;
       if (latestSnapshot) render(latestSnapshot);
     }
+  });
+});
+
+async function sendDeviceSetting(setting, value) {
+  commandPending = true;
+  if (latestSnapshot) render(latestSnapshot);
+  try {
+    await api("api/settings", { method: "POST", body: JSON.stringify({ setting, value }) });
+    const names = { led: "Robot LED", carpetBoost: "Carpet boost", softAlongWall: "Gentle wall following" };
+    showToast(setting === "volume" ? `Voice volume set to ${value}` : `${names[setting]} turned ${value ? "on" : "off"}`);
+  } catch (error) {
+    if (error.status === 401) showLogin("Your session has expired. Enter the access token again.");
+    else showToast(error.message);
+  } finally {
+    commandPending = false;
+    if (latestSnapshot) render(latestSnapshot);
+  }
+}
+
+volumeInput.addEventListener("input", () => {
+  volumeValue.textContent = `${volumeInput.value} / 10`;
+});
+volumeInput.addEventListener("change", () => sendDeviceSetting("volume", Number(volumeInput.value)));
+settingButtons.forEach(button => {
+  button.addEventListener("click", () => {
+    sendDeviceSetting(button.dataset.setting, button.getAttribute("aria-pressed") === "true" ? 0 : 1);
   });
 });
 

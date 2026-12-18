@@ -692,6 +692,103 @@ p {
   cursor: not-allowed;
 }
 
+.settings-card {
+  padding: 6px 20px;
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  background: var(--surface);
+}
+
+.volume-setting,
+.setting-row {
+  padding: 17px 0;
+}
+
+.volume-setting {
+  border-bottom: 1px solid var(--line);
+}
+
+.setting-heading,
+.setting-row,
+.volume-scale {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.setting-heading {
+  margin-bottom: 14px;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.setting-heading output {
+  color: var(--green);
+  font-variant-numeric: tabular-nums;
+}
+
+#volume {
+  width: 100%;
+  margin: 0;
+  accent-color: var(--green);
+  cursor: pointer;
+}
+
+.volume-scale,
+.volume-setting p,
+.setting-row div > span {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.volume-scale {
+  margin-top: 4px;
+}
+
+.volume-setting p {
+  margin: 8px 0 0;
+}
+
+.setting-row + .setting-row {
+  border-top: 1px solid var(--line);
+}
+
+.setting-row div {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.setting-row strong {
+  font-size: 13px;
+}
+
+.setting-toggle {
+  flex: 0 0 68px;
+  min-height: 38px;
+  padding: 7px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  color: var(--muted);
+  background: #f0f3ef;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.setting-toggle[aria-pressed="true"] {
+  border-color: #c8e2d0;
+  color: var(--green);
+  background: var(--green-soft);
+}
+
+.setting-toggle:disabled,
+#volume:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 .consumables-card {
   padding: 6px 20px;
   border: 1px solid var(--line);
@@ -1423,6 +1520,7 @@ p {
     grid-template-areas:
       "hero map"
       "controls map"
+      "settings map"
       "consumables map"
       "lifetime map"
       "schedules schedules"
@@ -1450,6 +1548,10 @@ p {
 
   .controls-section {
     grid-area: controls;
+  }
+
+  .settings-section {
+    grid-area: settings;
   }
 
   .consumables-section {

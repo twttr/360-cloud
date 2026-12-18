@@ -478,6 +478,12 @@ PWA_COMMANDS = {
     "find": ("21020", {"ctrlCode": 3010}),
 }
 PWA_POWER_MODES = {"quiet", "auto", "strong", "max"}
+PWA_SETTINGS = {
+    "volume": "setVolume",
+    "led": "setledswitch",
+    "carpetBoost": "setAutoBoost",
+    "softAlongWall": "setSoftAlongWall",
+}
 PWA_STATIC = {
     "": ("index.html", "text/html; charset=utf-8"),
     "index.html": ("index.html", "text/html; charset=utf-8"),
@@ -1241,6 +1247,28 @@ def pwa_handle_http(conn, method, path, headers, body, peer):
             if not send_robot_command("21022", {"cmd": mode}, usid="pwa", taskid=taskid):
                 return json_response(503, {"error": "Command could not be sent"})
             return json_response(202, {"accepted": True, "taskid": taskid, "mode": mode})
+        if clean_path == "/pwa/api/settings" and method == "POST":
+            try:
+                request = json.loads(body or b"{}")
+                setting = request.get("setting")
+                value = request.get("value")
+                command = PWA_SETTINGS[setting]
+                if not isinstance(value, int) or isinstance(value, bool):
+                    raise ValueError("Setting value must be an integer")
+                if setting == "volume" and not 0 <= value <= 10:
+                    raise ValueError("Volume must be between 0 and 10")
+                if setting != "volume" and value not in (0, 1):
+                    raise ValueError("Switch value must be 0 or 1")
+            except (ValueError, AttributeError, KeyError) as error:
+                return json_response(400, {"error": str(error) or "Unknown setting"})
+            if not ROBOT_PUSH.get("conn"):
+                return json_response(409, {"error": "Robot is offline"})
+            taskid = secrets.token_hex(8)
+            data = {"cmd": command, "value": value}
+            if not send_robot_command("21024", data, usid="pwa", taskid=taskid):
+                return json_response(503, {"error": "Command could not be sent"})
+            return json_response(202, {"accepted": True, "taskid": taskid,
+                                       "setting": setting, "value": value})
         if clean_path == "/pwa/api/clean-rooms" and method == "POST":
             try:
                 request = json.loads(body or b"{}")
