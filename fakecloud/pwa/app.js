@@ -163,7 +163,8 @@ function updateConsumables(consumables) {
     resetButton.textContent = resetPending === part ? "Resetting…" : "Reset";
     const seconds = number(consumables[part]);
     if (seconds === null) return;
-    const remainingHours = Math.max(0, seconds / 3600);
+    const consumedHours = Math.max(0, seconds / 3600);
+    const remainingHours = Math.max(0, lifetimeHours - consumedHours);
     const percentage = Math.max(0, Math.min(100, Math.round(remainingHours / lifetimeHours * 100)));
     row.querySelector("strong").textContent = `${percentage}%`;
     row.querySelector("progress").value = percentage;

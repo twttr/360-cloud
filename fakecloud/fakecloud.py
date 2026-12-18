@@ -440,6 +440,18 @@ ROBOT_PUSH = {"conn": None, "lock": threading.Lock(), "seq": {"seq": 0x5A6111111
 SCHEDULE_LOCK = threading.Lock()
 
 
+def material_consumption(material):
+    consumed = {}
+    fields = {"mainBrush": "mainBrushConsume", "sideBrush": "sideBrushConsume",
+              "filter": "filterConsume", "sensors": "sensorConsume"}
+    for part, field in fields.items():
+        try:
+            consumed[part] = max(0, int(material[field]))
+        except (KeyError, TypeError, ValueError):
+            pass
+    return consumed
+
+
 def load_state():
     try:
         with open(PUSHKEY_FILE) as f:
@@ -451,6 +463,8 @@ def load_state():
         with open(STATE_FILE) as f:
             saved = json.load(f)
         STATE.update({k: v for k, v in saved.items() if v is not None})
+        STATE.setdefault("material_status", {}).update(
+            material_consumption(STATE.get("material") or {}))
         log(f"loaded state: keys {[k for k in saved if saved[k] is not None]}")
     except FileNotFoundError:
         pass
@@ -1729,7 +1743,10 @@ def fake_response(method, path, headers, body, c, local_ip=""):
         return 200, "application/json", jbody(0, {"setting": setting})
     if path.startswith("/clean/dev/reportMaterialStatus"):
         STATE["material"] = {k: v[0] for k, v in params.items()}
+        STATE.setdefault("material_status", {}).update(material_consumption(STATE["material"]))
+        STATE["material_status_at"] = int(time.time() * 1000)
         save_state()
+        pwa_publish()
         return 200, "application/json", jbody(0)
     if path.startswith("/clean/cmd/response") or path.startswith("/clean/dev/event"):
         # multipart upload (event=5, map file): echo the taskid if present
