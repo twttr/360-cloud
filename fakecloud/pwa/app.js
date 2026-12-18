@@ -29,6 +29,23 @@ const geometryMap = new VacuumMap(
 );
 const geometryDialog = document.querySelector("#room-geometry-dialog");
 const savedMapsDialog = document.querySelector("#saved-maps-dialog");
+const themeToggle = document.querySelector("#theme-toggle");
+const themedMaps = [vacuumMap, historyMap, scheduleMap, restrictionMap, geometryMap];
+
+function syncTheme() {
+  const preference = window.vacuumTheme.preference;
+  const label = preference[0].toUpperCase() + preference.slice(1);
+  const next = { system: "light", light: "dark", dark: "system" }[preference];
+  document.querySelector("#theme-label").textContent = label;
+  themeToggle.setAttribute("aria-label", `Theme: ${label}. Activate for ${next} theme.`);
+  themeToggle.title = `Theme: ${label} · Click for ${next}`;
+  themedMaps.forEach(map => map.setTheme(window.vacuumTheme.theme));
+}
+
+themeToggle.addEventListener("click", () => window.vacuumTheme.cycle());
+window.addEventListener("vacuumthemechange", syncTheme);
+syncTheme();
+
 let activeHistory;
 let selectedRooms = [];
 let selectedZone = null;

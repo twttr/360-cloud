@@ -13,6 +13,7 @@ class VacuumMap {
     this.zone = null;
     this.restrictions = null;
     this.track = [];
+    this.darkMode = false;
     this.onRoomTap = onRoomTap;
     this.onZoneDraw = onZoneDraw;
     this.bindGestures();
@@ -47,6 +48,14 @@ class VacuumMap {
     this.offsetX = referenceX - updatedReferenceX * this.scale;
     this.offsetY = previous.offsetY
       - (previous.yMin - this.yMin) / this.resolution * this.scale;
+    this.draw(this.status);
+  }
+
+  setTheme(theme) {
+    const darkMode = theme === "dark";
+    if (this.darkMode === darkMode) return;
+    this.darkMode = darkMode;
+    if (this.document) this.image = this.makeImage();
     this.draw(this.status);
   }
 
@@ -204,7 +213,10 @@ class VacuumMap {
     wallCanvas.height = this.height;
     const wallContext = wallCanvas.getContext("2d");
     const wallPixels = wallContext.createImageData(this.width, this.height);
-    const palette = [
+    const palette = this.darkMode ? [
+      [27, 35, 30], [82, 76, 127], [129, 107, 49], [47, 112, 94],
+      [45, 94, 116], [123, 79, 59], [94, 74, 113], [64, 96, 107]
+    ] : [
       [245, 247, 242], [181, 177, 238], [246, 218, 102], [134, 224, 199],
       [105, 188, 219], [239, 190, 157], [203, 185, 225], [169, 207, 222]
     ];
@@ -218,9 +230,9 @@ class VacuumMap {
       const y = Math.floor(index / this.width);
       const offset = (y * this.width + this.width - 1 - x) * 4;
       if (cell === 0) {
-        wallPixels.data[offset] = 132;
-        wallPixels.data[offset + 1] = 147;
-        wallPixels.data[offset + 2] = 136;
+        wallPixels.data[offset] = this.darkMode ? 124 : 132;
+        wallPixels.data[offset + 1] = this.darkMode ? 145 : 147;
+        wallPixels.data[offset + 2] = this.darkMode ? 131 : 136;
         wallPixels.data[offset + 3] = 255;
       } else {
         const color = cell === 255 ? palette[0] : palette[cell % (palette.length - 1) + 1];
@@ -398,7 +410,7 @@ class VacuumMap {
     const context = this.context;
     const ratio = window.devicePixelRatio || 1;
     context.save();
-    context.strokeStyle = "rgba(39, 103, 73, 0.7)";
+    context.strokeStyle = this.darkMode ? "rgba(139, 208, 165, 0.78)" : "rgba(39, 103, 73, 0.7)";
     context.lineWidth = Math.max(2, ratio * 2);
     context.lineCap = "round";
     context.lineJoin = "round";
@@ -487,14 +499,18 @@ class VacuumMap {
       const label = order >= 0 ? `${order + 1} · ${room.name}` : room.name;
       const width = context.measureText(label).width + 18 * ratio;
       const height = 27 * ratio;
-      context.fillStyle = order >= 0 ? "rgba(39, 103, 73, 0.94)" : "rgba(255, 255, 255, 0.84)";
-      context.strokeStyle = order >= 0 ? "#276749" : "rgba(65, 85, 72, 0.2)";
+      context.fillStyle = order >= 0
+        ? (this.darkMode ? "rgba(57, 124, 84, 0.96)" : "rgba(39, 103, 73, 0.94)")
+        : (this.darkMode ? "rgba(17, 23, 19, 0.88)" : "rgba(255, 255, 255, 0.84)");
+      context.strokeStyle = order >= 0
+        ? (this.darkMode ? "#8bd0a5" : "#276749")
+        : (this.darkMode ? "rgba(190, 210, 195, 0.22)" : "rgba(65, 85, 72, 0.2)");
       context.lineWidth = ratio;
       context.beginPath();
       context.roundRect(center.x - width / 2, center.y - height / 2, width, height, height / 2);
       context.fill();
       context.stroke();
-      context.fillStyle = order >= 0 ? "#ffffff" : "#34483b";
+      context.fillStyle = order >= 0 ? "#ffffff" : (this.darkMode ? "#e7ede8" : "#34483b");
       context.fillText(label, center.x, center.y + ratio * 0.5);
     });
   }
@@ -511,9 +527,9 @@ class VacuumMap {
     this.drawZone();
     this.drawRoomLabels();
     const charger = this.point(this.document.chargeHandlePos);
-    this.drawMarker(charger, "#64736a");
+    this.drawMarker(charger, this.darkMode ? "#a2b0a7" : "#64736a");
     const robot = this.point(status.pos);
-    this.drawMarker(robot, "#276749", Number(status.phi) / 1000 - Math.PI);
+    this.drawMarker(robot, this.darkMode ? "#79c895" : "#276749", Number(status.phi) / 1000 - Math.PI);
   }
 
   updateStatus(status, track, animationDuration) {

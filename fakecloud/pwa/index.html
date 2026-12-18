@@ -11,6 +11,7 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icon-192.png">
   <link rel="apple-touch-icon" href="icon-180.png">
+  <script src="theme.js"></script>
   <link rel="stylesheet" href="styles.css">
   <title>360 Local</title>
 </head>
@@ -36,7 +37,13 @@
         <div class="brand-mark small" aria-hidden="true"><span></span></div>
         <span>360 Local</span>
       </a>
-      <button id="logout" class="text-button" type="button">Log out</button>
+      <div class="topbar-actions">
+        <button id="theme-toggle" class="theme-toggle" type="button" aria-label="Change color theme">
+          <span class="theme-symbol" aria-hidden="true"></span>
+          <span id="theme-label">System</span>
+        </button>
+        <button id="logout" class="text-button" type="button">Log out</button>
+      </div>
     </header>
 
     <main>

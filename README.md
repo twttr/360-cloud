@@ -101,8 +101,9 @@ its map and replay its trail. Saved-map snapshots support local save, restore,
 rename, delete, and individual export. **Saved maps & backup** also exports or
 imports all saved maps and captured history without the vendor cloud. Older runs
 whose maps were never captured remain metadata-only. The responsive layout
-supports phones and desktop screens. The PWA uses a separate local login and does
-not need the official app's session credentials.
+supports phones and desktop screens. The header's theme control cycles between
+system, light, and dark appearances and saves the choice on the device. The PWA
+uses a separate local login and does not need the official app's session credentials.
 
 ## Official app login
 
