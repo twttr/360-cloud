@@ -18,6 +18,7 @@ const restrictionMap = new VacuumMap(
   document.querySelector("#restriction-map-canvas"), null, handleRestrictionDraw
 );
 const restrictionDialog = document.querySelector("#restriction-dialog");
+const roomNameDialog = document.querySelector("#room-name-dialog");
 let activeHistory;
 let selectedRooms = [];
 let selectedZone = null;
@@ -29,6 +30,7 @@ let scheduleDraftZone = null;
 let restrictionDrafts = [];
 let restrictionMode = "forbid";
 let restrictionSaving = false;
+let roomNameSaving = false;
 let cleaningMode = null;
 let eventSource;
 let toastTimer;
@@ -285,6 +287,7 @@ async function loadMap() {
     note.textContent = "Tap a room for selective cleaning · Drag to pan";
     updateRoomControls();
     updateScheduleTargetControls();
+    document.querySelector("#room-name-controls").hidden = vacuumMap.getRooms().length === 0;
     updateRestrictionControls();
   } catch (error) {
     if (error.status === 401) {
@@ -339,6 +342,67 @@ async function loadHistory() {
     if (error.status === 401) showLogin("Your session has expired. Enter the access token again.");
   } finally {
     historyLoading = false;
+  }
+}
+
+function updateRoomNameControls() {
+  const inputs = [...document.querySelectorAll("#room-name-list input")];
+  const invalid = inputs.some(input => !input.value.trim());
+  const save = document.querySelector("#room-name-save");
+  save.disabled = roomNameSaving || !latestSnapshot?.online || invalid;
+  save.textContent = roomNameSaving ? "Saving…" : "Save room names";
+  document.querySelector("#room-name-cancel").disabled = roomNameSaving;
+  document.querySelector("#room-name-close").disabled = roomNameSaving;
+}
+
+function openRoomNameEditor() {
+  const rooms = vacuumMap.getRooms();
+  if (!rooms.length) return;
+  roomNameSaving = false;
+  document.querySelector("#room-name-error").textContent = "";
+  const list = document.querySelector("#room-name-list");
+  list.replaceChildren();
+  rooms.forEach(room => {
+    const label = document.createElement("label");
+    label.className = "room-name-field";
+    const title = document.createElement("span");
+    title.textContent = `Room ${room.id + 1}`;
+    const input = document.createElement("input");
+    input.type = "text";
+    input.value = room.name;
+    input.maxLength = 60;
+    input.required = true;
+    input.autocomplete = "off";
+    input.dataset.roomId = String(room.id);
+    input.setAttribute("aria-label", `Name for room ${room.id + 1}`);
+    input.addEventListener("input", updateRoomNameControls);
+    label.append(title, input);
+    list.append(label);
+  });
+  roomNameDialog.showModal();
+  updateRoomNameControls();
+}
+
+async function saveRoomNames(event) {
+  event.preventDefault();
+  if (roomNameSaving) return;
+  const rooms = [...document.querySelectorAll("#room-name-list input")].map(input => ({
+    id: Number(input.dataset.roomId), name: input.value.trim()
+  }));
+  roomNameSaving = true;
+  document.querySelector("#room-name-error").textContent = "";
+  updateRoomNameControls();
+  try {
+    await api("api/rooms", { method: "POST", body: JSON.stringify({ rooms }) });
+    roomNameDialog.close();
+    showToast("Room names saved");
+    setTimeout(loadMap, 2000);
+  } catch (error) {
+    if (error.status === 401) showLogin("Your session has expired. Enter the access token again.");
+    else document.querySelector("#room-name-error").textContent = error.message;
+  } finally {
+    roomNameSaving = false;
+    updateRoomNameControls();
   }
 }
 
@@ -699,6 +763,7 @@ function render(snapshot) {
   if (restrictionDialog.open) {
     document.querySelector("#restriction-save").disabled = restrictionSaving || !online;
   }
+  if (roomNameDialog.open) updateRoomNameControls();
 }
 
 async function refresh() {
@@ -731,6 +796,14 @@ function connectEvents() {
     connectionNote.textContent = "Reconnecting";
   });
 }
+
+document.querySelector("#edit-room-names").addEventListener("click", openRoomNameEditor);
+document.querySelector("#room-name-form").addEventListener("submit", saveRoomNames);
+document.querySelector("#room-name-close").addEventListener("click", () => roomNameDialog.close());
+document.querySelector("#room-name-cancel").addEventListener("click", () => roomNameDialog.close());
+roomNameDialog.addEventListener("click", event => {
+  if (event.target === roomNameDialog && !roomNameSaving) roomNameDialog.close();
+});
 
 document.querySelector("#edit-restrictions").addEventListener("click", openRestrictionEditor);
 document.querySelector("#restriction-close").addEventListener("click", () => restrictionDialog.close());

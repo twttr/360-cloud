@@ -12,7 +12,7 @@ For a complete from-scratch walkthrough, follow [TUTORIAL.md](TUTORIAL.md).
 - Cleaning, pause, docking, settings, and reboot commands
 - Live status, cleaning maps, consumables, and command responses
 - Official iOS app device control, battery percentage, and live map
-- Installable local PWA with live status, labeled maps, room/zone/spot cleaning, no-go zones, virtual walls, recurring schedules, consumables, and controls
+- Installable local PWA with live status, labeled maps, room renaming, room/zone/spot cleaning, no-go zones, virtual walls, recurring schedules, consumables, and controls
 - Remote app access through Tailscale
 - Firmware-update blocking and optional relay to the real 360 cloud
 

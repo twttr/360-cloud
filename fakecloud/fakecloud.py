@@ -38,6 +38,7 @@ Static env: HTTP_PORT(18080) TLS_PORT(18443, 0=off) FAKE_IP CERT KEY
 CERT_LE KEY_LE (default /tmp/ts_cert/...) INJECT_FILE PUSHKEY_FILE LOGDIR
 """
 
+import base64
 import copy
 import datetime
 import json
@@ -752,11 +753,50 @@ def prepare_room_cleaning(room_ids, repeats=1):
     return str(clean_id), area_setting
 
 
-def start_room_cleaning(clean_id, area_setting, usid, taskid):
+def save_area_setting(clean_id, area_setting, usid, taskid, cmd="start", map_id=0):
     STATE["room_cleaning"] = {"cleanId": str(clean_id), "areaSetting": area_setting}
     save_state()
-    data = {"cleanid": str(clean_id), "cmd": "start", "mapId": 0, "mapUrl": ""}
+    data = {"cleanid": str(clean_id), "cmd": cmd, "mapId": map_id, "mapUrl": ""}
     return send_robot_command("26100", data, usid=usid, taskid=taskid, raw=True)
+
+
+def start_room_cleaning(clean_id, area_setting, usid, taskid):
+    return save_area_setting(clean_id, area_setting, usid, taskid)
+
+
+def prepare_room_names(room_names):
+    if not isinstance(room_names, list) or not room_names or len(room_names) > 64:
+        raise ValueError("Choose one or more rooms to rename")
+    try:
+        with open(MAP_FILE) as f:
+            document = json.load(f)
+        area_setting = copy.deepcopy(document["smartArea"])
+        rooms = area_setting["value"]
+        map_id = document["mapId"]
+        clean_id = document.get("cleanId") or document.get("cleanId2")
+        if (not isinstance(rooms, list) or not rooms or not clean_id
+                or not isinstance(map_id, int) or isinstance(map_id, bool) or map_id < 0):
+            raise ValueError
+    except (FileNotFoundError, ValueError, KeyError, TypeError):
+        raise ValueError("The current map has no editable rooms")
+    available = {room.get("id"): room for room in rooms
+                 if isinstance(room, dict) and isinstance(room.get("id"), int)}
+    seen = set()
+    for item in room_names:
+        if not isinstance(item, dict):
+            raise ValueError("Invalid room name")
+        room_id = item.get("id")
+        name = item.get("name")
+        if (not isinstance(room_id, int) or isinstance(room_id, bool)
+                or room_id not in available or room_id in seen):
+            raise ValueError("Selected rooms are not on the current map")
+        if (not isinstance(name, str) or not name.strip() or len(name.strip()) > 60
+                or len(name.strip().encode("utf-8")) > 180
+                or any(ord(character) < 32 or ord(character) == 127 for character in name)):
+            raise ValueError("Room names must be between 1 and 60 characters")
+        seen.add(room_id)
+        available[room_id]["name"] = base64.b64encode(name.strip().encode("utf-8")).decode("ascii")
+    return str(clean_id), map_id, area_setting
 
 
 def prepare_zone_cleaning(zones, repeats):
@@ -1142,6 +1182,19 @@ def pwa_handle_http(conn, method, path, headers, body, peer):
                 save_state()
             pwa_publish()
             return json_response(200, result)
+        if clean_path == "/pwa/api/rooms" and method == "POST":
+            try:
+                request = json.loads(body or b"{}")
+                clean_id, map_id, area_setting = prepare_room_names(request.get("rooms"))
+            except (ValueError, AttributeError) as error:
+                return json_response(400, {"error": str(error) or "Invalid room names"})
+            if not ROBOT_PUSH.get("conn"):
+                return json_response(409, {"error": "Robot is offline"})
+            taskid = secrets.token_hex(8)
+            if not save_area_setting(clean_id, area_setting, "pwa", taskid, cmd="", map_id=map_id):
+                return json_response(503, {"error": "Command could not be sent"})
+            log(f"   PWA room names saved: cleanId={clean_id} mapId={map_id}")
+            return json_response(200, {"sent": True, "count": len(request["rooms"])})
         if clean_path == "/pwa/api/restrictions" and method == "POST":
             if not ROBOT_PUSH.get("conn"):
                 return json_response(409, {"error": "Robot is offline"})
@@ -1491,6 +1544,22 @@ def fake_response(method, path, headers, body, c, local_ip=""):
             return 200, "application/json", jbody(0, {"taskid": taskid})
         ok = send_robot_command(it, data, usid=app_sid or "app", taskid=taskid)
         log(f"   app cmd/send infoType={it} -> {'sent' if ok else 'FAILED'}")
+        return 200, "application/json", jbody(0 if ok else 212,
+                                              {"taskid": taskid},
+                                              "Succeeded" if ok else "Kehrroboter ist offline")
+    if path.startswith("/clean/record/setAreaSetting"):
+        taskid = params.get("taskid", [""])[0] or secrets.token_hex(8)
+        clean_id = params.get("cleanId", [""])[0]
+        try:
+            area_setting = json.loads(params.get("areaSetting", [""])[0])
+            map_id = int(params.get("mapId", ["0"])[0])
+        except ValueError:
+            return 200, "application/json", jbody(100, {"taskid": taskid}, "Invalid areaSetting")
+        if not ROBOT_PUSH.get("conn"):
+            return 200, "application/json", jbody(212, {"taskid": taskid}, "Kehrroboter ist offline")
+        cmd = params.get("cmd", [""])[0]
+        ok = save_area_setting(clean_id, area_setting, "app", taskid, cmd=cmd, map_id=map_id)
+        log(f"   app area settings: cleanId={clean_id} mapId={map_id} -> {'sent' if ok else 'FAILED'}")
         return 200, "application/json", jbody(0 if ok else 212,
                                               {"taskid": taskid},
                                               "Succeeded" if ok else "Kehrroboter ist offline")

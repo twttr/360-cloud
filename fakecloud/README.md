@@ -111,8 +111,10 @@ app session cookie locally so the PWA can download older recordings on demand.
 The responsive layout supports phone and desktop screens; the map always fits
 the available space and can be panned. Choose **Rooms**, **Draw zone**, or **Spot**
 for targeted cleaning with one or two passes. Drag to define a custom zone, or tap
-to place a 1.5 × 1.5 m spot. The restriction editor draws and removes no-go zones
-and virtual walls using composite command `30000` (`21003` + `21023`). Recurring
+to place a 1.5 × 1.5 m spot. **Edit room names** saves UTF-8 names as Base64 in
+the current map while preserving room geometry and cleaning attributes. The
+restriction editor draws and removes no-go zones and virtual walls using composite
+command `30000` (`21003` + `21023`). Recurring
 schedules support whole-home, room, zone, and spot cleaning through dedicated map
 pickers and 24-hour time controls; they run in `SCHEDULE_TIMEZONE`, persist across
 restarts, and report their last result in the PWA. On iOS, use **Share → Add to
@@ -134,6 +136,9 @@ commands require authentication. The browser API is under `/pwa/api/`:
   selected room configuration from `/clean/record/getAreaSetting`
 - `POST /clean-zones` with `{"zones":[[x1,y1,x2,y2]],"repeats":1}`: clean
   rectangular zones using composite command `30000` (`21023` + `21005`)
+- `POST /rooms` with `{"rooms":[{"id":1,"name":"Bedroom"}]}`: rename rooms on
+  the current map; command `26100` asks the robot to reload the updated
+  `smartArea` configuration without starting a cleaning run
 - `POST /restrictions` with `{"restrictions":[{"type":"forbid","zone":[x1,y1,x2,y2]},
   {"type":"line","points":[x1,y1,x2,y2]}]}`: replace all no-go zones and virtual
   walls; an empty list clears them

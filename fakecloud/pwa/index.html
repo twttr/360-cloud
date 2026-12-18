@@ -120,6 +120,10 @@
             <button id="room-clean" class="primary-button" type="button" disabled>Clean selected rooms</button>
           </div>
         </div>
+        <div id="room-name-controls" class="restriction-controls" hidden>
+          <button id="edit-room-names" type="button">Edit room names</button>
+          <span>Saved to the current map</span>
+        </div>
         <div id="restriction-controls" class="restriction-controls" hidden>
           <button id="edit-restrictions" type="button">Edit no-go zones & virtual walls</button>
           <span id="restriction-count"></span>
@@ -262,6 +266,25 @@
       <p class="local-note">Controlled by your local cloud. Live updates arrive automatically.</p>
     </main>
   </div>
+
+  <dialog id="room-name-dialog" class="history-dialog room-name-dialog" aria-labelledby="room-name-dialog-title">
+    <div class="history-dialog-heading">
+      <div>
+        <p class="eyebrow">MAP ROOMS</p>
+        <h2 id="room-name-dialog-title">Room names</h2>
+      </div>
+      <button id="room-name-close" class="history-close" type="button" aria-label="Close room name editor">×</button>
+    </div>
+    <form id="room-name-form">
+      <p class="schedule-map-instructions">Rename rooms on the current map. Existing cleaning settings are preserved.</p>
+      <div id="room-name-list" class="room-name-list"></div>
+      <p id="room-name-error" class="form-error" role="alert"></p>
+      <div class="schedule-map-actions">
+        <button id="room-name-cancel" class="text-button" type="button">Cancel</button>
+        <button id="room-name-save" class="primary-button" type="submit">Save room names</button>
+      </div>
+    </form>
+  </dialog>
 
   <dialog id="restriction-dialog" class="history-dialog restriction-dialog" aria-labelledby="restriction-dialog-title">
     <div class="history-dialog-heading">

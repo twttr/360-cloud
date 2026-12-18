@@ -890,7 +890,8 @@ p {
   margin-top: 14px;
 }
 
-#edit-restrictions {
+#edit-restrictions,
+#edit-room-names {
   padding: 11px 14px;
   border: 1px solid var(--line);
   border-radius: 11px;
@@ -901,9 +902,40 @@ p {
   cursor: pointer;
 }
 
-#restriction-count {
+.restriction-controls > span {
   color: var(--muted);
   font-size: 11px;
+  text-align: right;
+}
+
+.room-name-list {
+  display: grid;
+  gap: 12px;
+  margin: 16px 0;
+}
+
+.room-name-field > span {
+  display: block;
+  margin-bottom: 6px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.room-name-field input {
+  width: 100%;
+  min-height: 44px;
+  padding: 9px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  color: var(--ink);
+  background: #fafbfa;
+  font: inherit;
+}
+
+@media (min-width: 600px) {
+  .room-name-list {
+    grid-template-columns: repeat(2, 1fr);
+  }
 }
 
 .restriction-modes {
