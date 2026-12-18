@@ -24,6 +24,11 @@ const restrictionMap = new VacuumMap(
 );
 const restrictionDialog = document.querySelector("#restriction-dialog");
 const roomNameDialog = document.querySelector("#room-name-dialog");
+const geometryMap = new VacuumMap(
+  document.querySelector("#room-geometry-canvas"), handleGeometryMapTap, handleGeometryLineDraw
+);
+const geometryDialog = document.querySelector("#room-geometry-dialog");
+const savedMapsDialog = document.querySelector("#saved-maps-dialog");
 let activeHistory;
 let selectedRooms = [];
 let selectedZone = null;
@@ -36,11 +41,18 @@ let restrictionDrafts = [];
 let restrictionMode = "forbid";
 let restrictionSaving = false;
 let roomNameSaving = false;
+let geometryMode = "split";
+let geometryRooms = [];
+let geometryLine = null;
+let geometrySaving = false;
+let savedMapsLoading = false;
+let loadedSavedMapsAt = 0;
 let cleaningMode = null;
 let eventSource;
 let toastTimer;
 let latestSnapshot;
 let commandPending = false;
+let quietSaving = false;
 let resetPending = null;
 let remoteSession;
 let remoteDirection;
@@ -421,6 +433,194 @@ async function saveRoomNames(event) {
   }
 }
 
+function setGeometryMode(mode) {
+  geometryMode = mode;
+  geometryRooms = [];
+  geometryLine = null;
+  document.querySelector("#room-geometry-error").textContent = "";
+  updateGeometryControls();
+}
+
+function updateGeometryControls() {
+  const splitting = geometryMode === "split";
+  ["split", "merge"].forEach(mode => {
+    document.querySelector(`#geometry-mode-${mode}`).setAttribute("aria-pressed", String(mode === geometryMode));
+  });
+  const names = geometryRooms.map(id => geometryMap.getRooms().find(room => room.id === id)?.name || `Room ${id + 1}`);
+  document.querySelector("#room-geometry-instructions").textContent = splitting
+    ? "Select one room, then drag a line across it. The cut must produce exactly two connected areas."
+    : "Select two rooms that share a boundary. The first room’s name and cleaning settings are kept.";
+  document.querySelector("#room-geometry-selection").textContent = splitting
+    ? `${names.length ? names[0] : "No room selected"}${geometryLine ? " · Cut line ready" : ""}`
+    : names.length ? names.join(" + ") : "No rooms selected";
+  geometryMap.setRoomSelection(geometryRooms, true);
+  geometryMap.setCleaningTarget(splitting ? "line" : null, geometryLine);
+  const ready = splitting ? geometryRooms.length === 1 && geometryLine : geometryRooms.length === 2;
+  const apply = document.querySelector("#room-geometry-apply");
+  apply.textContent = geometrySaving ? "Sending…" : splitting ? "Apply split" : "Apply merge";
+  apply.disabled = geometrySaving || !latestSnapshot?.online || !ready;
+  document.querySelector("#room-geometry-clear").disabled = geometrySaving;
+  document.querySelector("#room-geometry-close").disabled = geometrySaving;
+}
+
+function openGeometryEditor() {
+  if (!vacuumMap.document) return;
+  geometryMap.setData(vacuumMap.document);
+  geometrySaving = false;
+  setGeometryMode("split");
+  geometryDialog.showModal();
+  requestAnimationFrame(() => geometryMap.fit());
+}
+
+function handleGeometryMapTap(roomId) {
+  if (geometrySaving || !Number.isInteger(roomId)) return;
+  if (geometryMode === "split") {
+    if (geometryRooms[0] !== roomId) geometryLine = null;
+    geometryRooms = [roomId];
+  } else {
+    const index = geometryRooms.indexOf(roomId);
+    if (index >= 0) geometryRooms.splice(index, 1);
+    else if (geometryRooms.length < 2) geometryRooms.push(roomId);
+    else geometryRooms = [geometryRooms[1], roomId];
+  }
+  updateGeometryControls();
+}
+
+function handleGeometryLineDraw(line) {
+  if (geometrySaving || geometryMode !== "split" || geometryRooms.length !== 1) return;
+  geometryLine = line;
+  updateGeometryControls();
+}
+
+async function applyRoomGeometry() {
+  if (geometrySaving) return;
+  geometrySaving = true;
+  document.querySelector("#room-geometry-error").textContent = "";
+  updateGeometryControls();
+  try {
+    await api("api/rooms/geometry", {
+      method: "POST",
+      body: JSON.stringify({ action: geometryMode, roomIds: geometryRooms, line: geometryLine })
+    });
+    geometryDialog.close();
+    await loadMap();
+    showToast(geometryMode === "split" ? "Room split sent to the robot" : "Room merge sent to the robot");
+  } catch (error) {
+    if (error.status === 401) showLogin("Your session has expired. Enter the access token again.");
+    else document.querySelector("#room-geometry-error").textContent = error.message;
+  } finally {
+    geometrySaving = false;
+    updateGeometryControls();
+  }
+}
+
+async function loadSavedMaps() {
+  if (savedMapsLoading) return;
+  savedMapsLoading = true;
+  document.querySelector("#saved-maps-error").textContent = "";
+  try {
+    const { maps } = await api("api/maps");
+    loadedSavedMapsAt = latestSnapshot?.savedMapsUpdatedAt || 0;
+    const list = document.querySelector("#saved-map-list");
+    list.replaceChildren();
+    document.querySelector("#saved-map-empty").hidden = maps.length > 0;
+    maps.forEach(map => {
+      const item = document.createElement("article");
+      item.className = "saved-map-item";
+      const heading = document.createElement("div");
+      const title = document.createElement("strong");
+      title.textContent = map.name;
+      const date = document.createElement("span");
+      date.textContent = formatDateTime(new Date(map.createdAt));
+      heading.append(title, date);
+      const actions = document.createElement("div");
+      actions.className = "saved-map-actions";
+      const addAction = (label, handler, disabled = false) => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.textContent = label;
+        button.disabled = disabled;
+        button.addEventListener("click", handler);
+        actions.append(button);
+      };
+      addAction("Restore", () => restoreSavedMap(map), !latestSnapshot?.online);
+      addAction("Rename", async () => {
+        const name = window.prompt("Saved map name", map.name)?.trim();
+        if (!name) return;
+        try {
+          await api(`api/map?id=${encodeURIComponent(map.id)}`, { method: "PUT", body: JSON.stringify({ name }) });
+          await loadSavedMaps();
+        } catch (error) { document.querySelector("#saved-maps-error").textContent = error.message; }
+      });
+      addAction("Export", () => { window.location.href = `api/map/export?id=${encodeURIComponent(map.id)}`; });
+      addAction("Delete", async () => {
+        if (!window.confirm(`Delete saved map “${map.name}”?`)) return;
+        try {
+          await api(`api/map?id=${encodeURIComponent(map.id)}`, { method: "DELETE" });
+          await loadSavedMaps();
+        } catch (error) { document.querySelector("#saved-maps-error").textContent = error.message; }
+      });
+      item.append(heading, actions);
+      list.append(item);
+    });
+  } catch (error) {
+    if (error.status === 401) showLogin("Your session has expired. Enter the access token again.");
+    else document.querySelector("#saved-maps-error").textContent = error.message;
+  } finally {
+    savedMapsLoading = false;
+  }
+}
+
+function openSavedMaps() {
+  savedMapsDialog.showModal();
+  loadSavedMaps();
+}
+
+async function saveCurrentMap() {
+  const button = document.querySelector("#save-current-map");
+  button.disabled = true;
+  document.querySelector("#saved-maps-error").textContent = "";
+  try {
+    await api("api/maps", {
+      method: "POST",
+      body: JSON.stringify({ name: document.querySelector("#saved-map-name").value.trim() })
+    });
+    document.querySelector("#saved-map-name").value = "";
+    await loadSavedMaps();
+    showToast("Current map saved locally");
+  } catch (error) {
+    document.querySelector("#saved-maps-error").textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function restoreSavedMap(map) {
+  if (!window.confirm(`Restore “${map.name}”? The current map will be archived locally first.`)) return;
+  document.querySelector("#saved-maps-error").textContent = "";
+  try {
+    await api("api/map/restore", { method: "POST", body: JSON.stringify({ id: map.id }) });
+    savedMapsDialog.close();
+    showToast("Map restore sent to the robot");
+  } catch (error) {
+    document.querySelector("#saved-maps-error").textContent = error.message;
+  }
+}
+
+async function importBackup(file) {
+  if (!file) return;
+  document.querySelector("#saved-maps-error").textContent = "";
+  try {
+    const documentData = JSON.parse(await file.text());
+    const result = await api("api/backup", { method: "POST", body: JSON.stringify(documentData) });
+    await Promise.all([loadSavedMaps(), loadHistory()]);
+    showToast(`Imported ${result.maps} maps and ${result.history} cleaning runs`);
+  } catch (error) {
+    document.querySelector("#saved-maps-error").textContent = error instanceof SyntaxError
+      ? "Choose a valid 360 Local backup JSON file" : error.message;
+  }
+}
+
 function updateRestrictionControls() {
   const restrictions = vacuumMap.getRestrictions();
   document.querySelector("#restriction-controls").hidden = !vacuumMap.document;
@@ -781,18 +981,37 @@ function render(snapshot) {
     volumeValue.textContent = `${volume} / 10`;
   }
   volumeInput.disabled = !online || commandPending;
-  const settingFields = { led: "led", carpetBoost: "autoBoost", softAlongWall: "soft" };
+  const settingFields = {
+    led: "led", carpetBoost: "autoBoost", softAlongWall: "soft",
+    avoidFallingDown: "avoidFallingDown", batteryProtection: "BPSwitch",
+    carpetAutoRecognize: "carpetAutoRecognize", carpetDepthClean: "carpetDepthClean",
+    carpetMop: "mopCarpet", hallwayDoubleClean: "hallwaySweepTwoCount",
+    kitchenBathroomLast: "kitchenToiletLastSweep", roomMaterial: "roomMaterial"
+  };
   settingButtons.forEach(button => {
-    const enabled = Number(status[settingFields[button.dataset.setting]]) === 1;
-    button.disabled = !online || commandPending;
+    const field = settingFields[button.dataset.setting];
+    const supported = Object.prototype.hasOwnProperty.call(status, field);
+    if (button.closest("[data-preference-row]")) button.closest("[data-preference-row]").hidden = !supported;
+    const enabled = Number(status[field]) === 1;
+    button.disabled = !online || commandPending || !supported;
     button.textContent = enabled ? "On" : "Off";
     button.setAttribute("aria-pressed", String(enabled));
   });
+  const quietForm = document.querySelector("#quiet-hours-form");
+  if (snapshot.quietHours && !quietSaving && !quietForm.contains(document.activeElement)) {
+    document.querySelector("#quiet-enabled").checked = snapshot.quietHours.enabled;
+    document.querySelector("#quiet-start").value = snapshot.quietHours.start;
+    document.querySelector("#quiet-end").value = snapshot.quietHours.end;
+  }
+  document.querySelector("#quiet-save").disabled = !online || quietSaving;
+  document.querySelector("#quiet-save").textContent = quietSaving ? "Saving…" : "Save";
   document.querySelector("#room-clean").disabled = !online || commandPending || !hasCleaningTarget();
   if (restrictionDialog.open) {
     document.querySelector("#restriction-save").disabled = restrictionSaving || !online;
   }
   if (roomNameDialog.open) updateRoomNameControls();
+  if (geometryDialog.open) updateGeometryControls();
+  if (savedMapsDialog.open && snapshot.savedMapsUpdatedAt !== loadedSavedMapsAt) loadSavedMaps();
   updateRemoteControls();
 }
 
@@ -833,6 +1052,26 @@ document.querySelector("#room-name-close").addEventListener("click", () => roomN
 document.querySelector("#room-name-cancel").addEventListener("click", () => roomNameDialog.close());
 roomNameDialog.addEventListener("click", event => {
   if (event.target === roomNameDialog && !roomNameSaving) roomNameDialog.close();
+});
+
+document.querySelector("#edit-room-geometry").addEventListener("click", openGeometryEditor);
+document.querySelector("#geometry-mode-split").addEventListener("click", () => setGeometryMode("split"));
+document.querySelector("#geometry-mode-merge").addEventListener("click", () => setGeometryMode("merge"));
+document.querySelector("#room-geometry-clear").addEventListener("click", () => setGeometryMode(geometryMode));
+document.querySelector("#room-geometry-apply").addEventListener("click", applyRoomGeometry);
+document.querySelector("#room-geometry-close").addEventListener("click", () => geometryDialog.close());
+geometryDialog.addEventListener("click", event => {
+  if (event.target === geometryDialog && !geometrySaving) geometryDialog.close();
+});
+document.querySelector("#open-map-library").addEventListener("click", openSavedMaps);
+document.querySelector("#saved-maps-close").addEventListener("click", () => savedMapsDialog.close());
+document.querySelector("#save-current-map").addEventListener("click", saveCurrentMap);
+document.querySelector("#backup-file").addEventListener("change", event => {
+  importBackup(event.target.files[0]);
+  event.target.value = "";
+});
+savedMapsDialog.addEventListener("click", event => {
+  if (event.target === savedMapsDialog) savedMapsDialog.close();
 });
 
 document.querySelector("#edit-restrictions").addEventListener("click", openRestrictionEditor);
@@ -1118,7 +1357,8 @@ async function sendDeviceSetting(setting, value) {
   try {
     await api("api/settings", { method: "POST", body: JSON.stringify({ setting, value }) });
     const names = { led: "Robot LED", carpetBoost: "Carpet boost", softAlongWall: "Gentle wall following" };
-    showToast(setting === "volume" ? `Voice volume set to ${value}` : `${names[setting]} turned ${value ? "on" : "off"}`);
+    const label = names[setting] || document.querySelector(`[data-setting="${setting}"]`)?.getAttribute("aria-label") || setting;
+    showToast(setting === "volume" ? `Voice volume set to ${value}` : `${label} turned ${value ? "on" : "off"}`);
   } catch (error) {
     if (error.status === 401) showLogin("Your session has expired. Enter the access token again.");
     else showToast(error.message);
@@ -1132,6 +1372,35 @@ volumeInput.addEventListener("input", () => {
   volumeValue.textContent = `${volumeInput.value} / 10`;
 });
 volumeInput.addEventListener("change", () => sendDeviceSetting("volume", Number(volumeInput.value)));
+document.querySelector("#quiet-hours-form").addEventListener("submit", async event => {
+  event.preventDefault();
+  if (quietSaving) return;
+  quietSaving = true;
+  const error = document.querySelector("#quiet-hours-error");
+  error.textContent = "";
+  document.querySelector("#quiet-save").disabled = true;
+  document.querySelector("#quiet-save").textContent = "Saving…";
+  try {
+    const result = await api("api/quiet-hours", {
+      method: "POST",
+      body: JSON.stringify({
+        enabled: document.querySelector("#quiet-enabled").checked,
+        start: document.querySelector("#quiet-start").value,
+        end: document.querySelector("#quiet-end").value
+      })
+    });
+    latestSnapshot.quietHours = result.quietHours;
+    showToast("Quiet hours saved");
+  } catch (requestError) {
+    if (requestError.status === 401) showLogin("Your session has expired. Enter the access token again.");
+    else error.textContent = requestError.message;
+  } finally {
+    quietSaving = false;
+    document.querySelector("#quiet-save").disabled = !latestSnapshot?.online;
+    document.querySelector("#quiet-save").textContent = "Save";
+  }
+});
+
 settingButtons.forEach(button => {
   button.addEventListener("click", () => {
     sendDeviceSetting(button.dataset.setting, button.getAttribute("aria-pressed") === "true" ? 0 : 1);
@@ -1184,6 +1453,7 @@ window.addEventListener("resize", () => {
   if (historyDialog.open) historyMap.fit();
   if (scheduleDialog.open) scheduleMap.fit();
   if (restrictionDialog.open) restrictionMap.fit();
+  if (geometryDialog.open) geometryMap.fit();
 });
 
 loginForm.addEventListener("submit", async event => {

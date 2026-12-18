@@ -16,16 +16,13 @@
   "forward_apps": true,
   "debug_capture": false,
   "relay_paths": [
-    "/clean/record/",
     "/clean/ad/",
-    "/clean/bind",
     "/clean/devuser/",
     "/clean/activity/",
     "/clean/modelalias.json",
     "/clean/errorInfo",
     "/app/",
     "/clean/consume/",
-    "/common/common/getModelInfo",
-    "/common/user/"
+    "/common/common/getModelInfo"
   ]
 }

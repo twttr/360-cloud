@@ -122,7 +122,8 @@
         </div>
         <div id="room-name-controls" class="restriction-controls" hidden>
           <button id="edit-room-names" type="button">Edit room names</button>
-          <span>Saved to the current map</span>
+          <button id="edit-room-geometry" type="button">Split or merge rooms</button>
+          <button id="open-map-library" type="button">Saved maps & backup</button>
         </div>
         <div id="restriction-controls" class="restriction-controls" hidden>
           <button id="edit-restrictions" type="button">Edit no-go zones & virtual walls</button>
@@ -213,6 +214,56 @@
             <button class="setting-toggle" type="button" data-setting="softAlongWall"
                     aria-label="Gentle wall following" aria-pressed="false" disabled>Off</button>
           </div>
+          <div class="setting-row" data-preference-row hidden>
+            <div><strong>Fall detection</strong><span>Avoid stairs and other drop-offs</span></div>
+            <button class="setting-toggle" type="button" data-setting="avoidFallingDown"
+                    aria-label="Fall detection" aria-pressed="false" disabled>Off</button>
+          </div>
+          <div class="setting-row" data-preference-row hidden>
+            <div><strong>Battery protection</strong><span>Use the robot’s battery-preserving charging behavior</span></div>
+            <button class="setting-toggle" type="button" data-setting="batteryProtection"
+                    aria-label="Battery protection" aria-pressed="false" disabled>Off</button>
+          </div>
+          <div class="setting-row" data-preference-row hidden>
+            <div><strong>Automatic carpet recognition</strong><span>Detect carpeted surfaces automatically</span></div>
+            <button class="setting-toggle" type="button" data-setting="carpetAutoRecognize"
+                    aria-label="Automatic carpet recognition" aria-pressed="false" disabled>Off</button>
+          </div>
+          <div class="setting-row" data-preference-row hidden>
+            <div><strong>Deep carpet cleaning</strong><span>Use the robot’s intensive carpet-cleaning mode</span></div>
+            <button class="setting-toggle" type="button" data-setting="carpetDepthClean"
+                    aria-label="Deep carpet cleaning" aria-pressed="false" disabled>Off</button>
+          </div>
+          <div class="setting-row" data-preference-row hidden>
+            <div><strong>Mop carpets</strong><span>Allow the robot’s carpet behavior while mopping</span></div>
+            <button class="setting-toggle" type="button" data-setting="carpetMop"
+                    aria-label="Mop carpets" aria-pressed="false" disabled>Off</button>
+          </div>
+          <div class="setting-row" data-preference-row hidden>
+            <div><strong>Double-clean hallways</strong><span>Make two cleaning passes in hallways</span></div>
+            <button class="setting-toggle" type="button" data-setting="hallwayDoubleClean"
+                    aria-label="Double-clean hallways" aria-pressed="false" disabled>Off</button>
+          </div>
+          <div class="setting-row" data-preference-row hidden>
+            <div><strong>Clean kitchen and bathroom last</strong><span>Leave these rooms until the end of a cleaning run</span></div>
+            <button class="setting-toggle" type="button" data-setting="kitchenBathroomLast"
+                    aria-label="Clean kitchen and bathroom last" aria-pressed="false" disabled>Off</button>
+          </div>
+          <div class="setting-row" data-preference-row hidden>
+            <div><strong>Room material settings</strong><span>Use the robot’s room-specific floor material behavior</span></div>
+            <button class="setting-toggle" type="button" data-setting="roomMaterial"
+                    aria-label="Room material settings" aria-pressed="false" disabled>Off</button>
+          </div>
+          <form id="quiet-hours-form" class="quiet-hours-form">
+            <div class="setting-heading"><strong>Do not disturb</strong><span>Daily quiet hours</span></div>
+            <label class="quiet-enabled"><input id="quiet-enabled" type="checkbox"><span>Enable quiet hours</span></label>
+            <div class="quiet-time-row">
+              <label><span>From</span><input id="quiet-start" type="time" value="22:00" required></label>
+              <label><span>Until</span><input id="quiet-end" type="time" value="08:00" required></label>
+              <button id="quiet-save" type="submit" disabled>Save</button>
+            </div>
+            <p id="quiet-hours-error" class="form-error" role="alert"></p>
+          </form>
         </div>
       </section>
 
@@ -343,6 +394,53 @@
         <button id="room-name-save" class="primary-button" type="submit">Save room names</button>
       </div>
     </form>
+  </dialog>
+
+  <dialog id="room-geometry-dialog" class="history-dialog restriction-dialog" aria-labelledby="room-geometry-title">
+    <div class="history-dialog-heading">
+      <div>
+        <p class="eyebrow">MAP ROOMS</p>
+        <h2 id="room-geometry-title">Split or merge rooms</h2>
+      </div>
+      <button id="room-geometry-close" class="history-close" type="button" aria-label="Close room geometry editor">×</button>
+    </div>
+    <div class="restriction-modes" role="group" aria-label="Room geometry action">
+      <button id="geometry-mode-split" type="button" aria-pressed="true">Split a room</button>
+      <button id="geometry-mode-merge" type="button" aria-pressed="false">Merge two rooms</button>
+    </div>
+    <p id="room-geometry-instructions" class="schedule-map-instructions"></p>
+    <div class="history-map-view restriction-map-view">
+      <canvas id="room-geometry-canvas" role="img" aria-label="Room split and merge editor"></canvas>
+    </div>
+    <p id="room-geometry-selection" class="map-library-summary"></p>
+    <p id="room-geometry-error" class="form-error" role="alert"></p>
+    <div class="schedule-map-actions">
+      <button id="room-geometry-clear" class="text-button" type="button">Clear</button>
+      <button id="room-geometry-apply" class="primary-button" type="button" disabled>Apply split</button>
+    </div>
+  </dialog>
+
+  <dialog id="saved-maps-dialog" class="history-dialog saved-maps-dialog" aria-labelledby="saved-maps-title">
+    <div class="history-dialog-heading">
+      <div>
+        <p class="eyebrow">LOCAL MAP LIBRARY</p>
+        <h2 id="saved-maps-title">Saved maps & backup</h2>
+      </div>
+      <button id="saved-maps-close" class="history-close" type="button" aria-label="Close saved maps">×</button>
+    </div>
+    <p class="schedule-map-instructions">Save the current map, restore a previous one, or move locally captured maps and history to another server.</p>
+    <div class="save-map-form">
+      <label for="saved-map-name">New snapshot name</label>
+      <div><input id="saved-map-name" type="text" maxlength="60" placeholder="Downstairs"><button id="save-current-map" type="button">Save current</button></div>
+    </div>
+    <div id="saved-map-list" class="saved-map-list"></div>
+    <p id="saved-map-empty" class="history-empty">No saved map snapshots yet.</p>
+    <p id="saved-maps-error" class="form-error" role="alert"></p>
+    <div class="backup-actions">
+      <a class="button-link" href="api/backup" download>Export maps & history</a>
+      <label class="button-link" for="backup-file">Import backup</label>
+      <input id="backup-file" type="file" accept="application/json,.json" hidden>
+    </div>
   </dialog>
 
   <dialog id="restriction-dialog" class="history-dialog restriction-dialog" aria-labelledby="restriction-dialog-title">

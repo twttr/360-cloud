@@ -1,7 +1,7 @@
 FROM python:3.12-slim
 
 WORKDIR /app
-COPY fakecloud.py fakecloud.crt fakecloud.key le.crt le.key \
+COPY fakecloud.py provision.py fakecloud.crt fakecloud.key le.crt le.key \
      consume_s7_*.json errorInfo_*.json ios_config_*.json modelalias.json ./
 COPY pwa ./pwa
 

@@ -1,4 +1,4 @@
-const CACHE = "360-local-v22";
+const CACHE = "360-local-v23";
 const SHELL = [
   "./",
   "./index.html",

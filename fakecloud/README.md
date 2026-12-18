@@ -105,17 +105,20 @@ suction controls, voice volume, LED, carpet
 boost, gentle wall-following settings, and a local history of the
 last 100 completed runs are also included. Map updates arrive automatically and
 new trail segments are drawn with a short animation. Select a history run to open
-its map and replay its trail. New runs retain their maps locally. To import
-existing runs, temporarily add `/clean/record/getList` to `relay_paths` in
-`data/config.json`, then open Cleaning history in the official app. Successful
-responses are merged into local history by cleaning ID. This also stores the
-app session cookie locally so the PWA can download older recordings on demand.
-The responsive layout supports phone and desktop screens; the map always fits
+its map and replay its trail. New runs retain their maps locally. Older imported
+runs with no captured map remain metadata-only. **Saved maps & backup** saves,
+renames, deletes, exports, and restores local map snapshots, and exports/imports
+all snapshots and captured history as credential-free JSON. Changing to a new map
+identity automatically archives the previous map. Restore uses command `21025`
+and an MD5-checked local HTTP download; the current map is archived first. The
+responsive layout supports phone and desktop screens; the map always fits
 the available space and can be panned. Choose **Rooms**, **Draw zone**, or **Spot**
 for targeted cleaning with one or two passes. Drag to define a custom zone, or tap
 to place a 1.5 × 1.5 m spot. **Edit room names** saves UTF-8 names as Base64 in
-the current map while preserving room geometry and cleaning attributes. The
-restriction editor draws and removes no-go zones and virtual walls using composite
+the current map while preserving room geometry and cleaning attributes. A separate
+geometry editor splits one room with a drawn line or merges two adjacent rooms;
+invalid, fragmented, overlapping, or holed results are rejected locally before
+command `26100` is sent. The restriction editor draws and removes no-go zones and virtual walls using composite
 command `30000` (`21003` + `21023`). Recurring
 schedules support whole-home, room, zone, and spot cleaning through dedicated map
 pickers and 24-hour time controls; they run in `SCHEDULE_TIMEZONE`, persist across
@@ -125,7 +128,10 @@ press-and-hold forward, left, and right movement using the robot's local UDP
 server-side watchdog. It falls back to cloud-relayed `21037` commands when UDP replies
 are unavailable.
 Starting remote mode stops charging when necessary, and UDP position replies update
-the live map. On iOS,
+the live map. Daily do-not-disturb hours use commands `21001`/`21002`, preserve
+active cleaning timers, and accept overnight ranges. Additional fall-detection,
+battery-protection, carpet, hallway, kitchen/bathroom, and room-material switches
+appear only when their corresponding fields are present in robot telemetry. On iOS,
 use **Share → Add to Home Screen** to install it.
 
 Set `PWA_TOKEN` before using it. The token is exchanged for an HTTP-only,
@@ -134,14 +140,26 @@ commands require authentication. The browser API is under `/pwa/api/`:
 
 - `GET /status`: current status, cleaning trail, and consumables
 - `GET /history`: up to 50 most recent completed cleaning runs
-- `GET /history/detail?id=<record-id>`: map and trail for one run, downloaded
-  from the vendor on first access when necessary
+- `GET /history/detail?id=<record-id>`: locally captured map and trail for one
+  run; returns a clear conflict response for metadata-only runs
 - `POST /command` with `{"action":"start|pause|dock|find"}`: whitelisted
   robot commands
 - `POST /power` with `{"mode":"quiet|auto|strong|max"}`: suction control
-- `POST /settings` with `{"setting":"volume|led|carpetBoost|softAlongWall","value":0}`:
+- `POST /settings` with `{"setting":"volume|led|carpetBoost|softAlongWall|...","value":0}`:
   device settings through command `21024`; volume accepts integers 0–10 and the
-  other settings accept `0` or `1`
+  other settings accept `0` or `1`. Model-specific preferences are accepted only
+  when reported by the robot
+- `GET/POST /quiet-hours`: read or save one daily quiet-hour entry with `enabled`,
+  `start`, and `end`; existing active cleaning timers are preserved
+- `GET/POST /maps`: list snapshots or save the current map with an optional name
+- `PUT/DELETE /map?id=<id>`: rename or delete one snapshot
+- `GET /map/export?id=<id>`: export one raw map JSON document
+- `POST /map/restore` with `{"id":"..."}`: archive the current map and issue
+  restore command `21025`; requires the robot to be online
+- `GET/POST /backup`: export or import saved maps and captured history; imports
+  are limited to 32 MB and 100 items of each kind and contain no credentials
+- `POST /rooms/geometry` with `{"action":"split","roomIds":[1],"line":[x1,y1,x2,y2]}`
+  or `{"action":"merge","roomIds":[1,2]}`: validate and apply room geometry
 - `POST /consumables/reset` with `{"part":"mainBrush|sideBrush|filter"}`: reset
   one part's lifetime through command `21016`; the next robot report refreshes
   the displayed estimate
@@ -175,25 +193,41 @@ The PWA does not use the official account's `pushKey` or SID.
 Battery, consumables, status, and live maps work through the local app push
 channel. Initial data can take about 20 seconds to appear.
 
-The app encrypts its push session with the account's current `pushKey`.
-`data/state.json` must contain matching `app_pushkey` and `app_sid` values from
-the real `/common/user/login` response. If they change after a new login:
+The app encrypts its push session with the locally issued `pushKey` from
+`/common/user/login`. The service stores the matching `app_pushkey` and
+`app_sid` automatically, so vendor credential capture is not needed.
 
-```bash
-sudo docker compose stop fakecloud
-# Edit data/state.json, preserving the other fields.
-sudo docker compose start fakecloud
-```
-
-Stop the container first because robot telemetry saves the same state file while
-the service is running.
-
-Login, captcha, and SMS require the real 360 service. Temporarily disable
-Tailscale Split DNS and any separate DNS filtering profile on the iPhone, log
-in, then re-enable Tailscale. Router-side DNS for the robot can remain enabled.
+The supplied `config.example.json` handles `/common/user/`, `/clean/bind/`, and
+`/clean/record/` locally. On an existing installation, remove those entries from
+`relay_paths` in `data/config.json`, then restart the container. Local sign-in
+accepts the app's submitted credentials without vendor account verification, SMS,
+or captcha; keep the service accessible only on trusted networks.
 
 Server-to-app envelopes use string `createTime`, numeric `event`, string
 `taskid`, the robot SN, and string `data`.
+
+## Experimental AP Wi-Fi provisioning
+
+A PWA cannot provision the robot over its AP because browsers cannot open the
+required raw TCP socket. `provision.py` is a companion CLI for the recovered S7
+AP protocol on TCP `65360`: length-prefixed JSON, secp128r1 ECDH, and AES-ECB
+settings encryption. Its ECDH and framing are self-tested, but the complete
+provisioning exchange has not yet been verified against a robot.
+
+Use this only on your own robot after deliberately putting it into AP pairing
+mode. Pairing mode may erase its current Wi-Fi configuration. Obtain the
+activation `code` and any required `extra` metadata from the official pairing
+flow first. Connect the computer to the robot's AP, install PyCryptodome, then:
+
+```bash
+python3 -m pip install pycryptodome
+python3 provision.py --host <robot-ap-gateway> --ssid <home-ssid> --code <activation-code>
+```
+
+The home Wi-Fi password is requested without echoing it. Region defaults to `cn`;
+ports default to `443`, `80`, and `443`, and `--region`, `--extra`, `--mode`, and
+port options expose the remaining model-specific values. Do not run this during
+normal operation or as an unattended reset command.
 
 ## Commands and state
 
@@ -213,9 +247,10 @@ Robot state, app credentials, keys, and logs persist in `data/`.
 
 - If bootstrap certificate validation fails, auto-hybrid temporarily relays the
   connection to the real cloud. Renew/fix `le.crt` and `le.key`, then restart.
-- If app packets are acknowledged but battery/map do not render, verify the app
-  `pushKey` and SID in `data/state.json`.
+- If app packets are acknowledged but battery/map do not render, sign out and
+  back in locally so the app receives the latest `app_pushkey` and `app_sid`.
 - If the robot unexpectedly returns to the vendor cloud, verify that the DNS
   rewrites are still active and the robot is using the expected resolver.
 - To return to the stock cloud, remove the DNS rewrites and reboot the robot.
-  The fake cloud does not modify robot firmware or persistent robot state.
+  The fake cloud does not modify robot firmware. Map, room, schedule, and
+  preference changes remain on the robot until replaced or reset.

@@ -41,6 +41,7 @@ CERT_LE KEY_LE (default /tmp/ts_cert/...) INJECT_FILE PUSHKEY_FILE LOGDIR
 import base64
 import copy
 import datetime
+import hashlib
 import ipaddress
 import json
 import math
@@ -54,6 +55,7 @@ import struct
 import threading
 import time
 import urllib.request
+from fractions import Fraction
 from urllib.parse import parse_qs, urlencode
 from zoneinfo import ZoneInfo
 
@@ -73,6 +75,9 @@ os.makedirs(DATA_DIR, exist_ok=True)
 PUSHKEY_FILE = os.environ.get("PUSHKEY_FILE", os.path.join(DATA_DIR, "pushkey.txt"))
 STATE_FILE = os.path.join(DATA_DIR, "state.json")
 MAP_FILE = os.path.join(DATA_DIR, "map.json")
+MAPS_DIR = os.path.join(DATA_DIR, "maps")
+SAVED_MAPS_FILE = os.path.join(DATA_DIR, "maps.json")
+os.makedirs(MAPS_DIR, exist_ok=True)
 LOGDIR = os.environ.get("LOGDIR", os.path.join(DATA_DIR, "fc_logs"))
 CONFIG_FILE = os.environ.get("CONFIG_FILE", "/tmp/fakecloud_config.json")
 ROBOT_SN = os.environ.get("ROBOT_SN", "")
@@ -438,6 +443,24 @@ APP_PUSH_CLIENTS = []          # sockets of app push connections (product 60009)
 APP_PUSH_LOCK = threading.Lock()
 ROBOT_PUSH = {"conn": None, "lock": threading.Lock(), "seq": {"seq": 0x5A61111111111111}}
 SCHEDULE_LOCK = threading.Lock()
+SAVED_MAPS_LOCK = threading.Lock()
+
+
+def atomic_json(path, value):
+    temporary = path + ".tmp"
+    with open(temporary, "w") as f:
+        json.dump(value, f, ensure_ascii=False, separators=(",", ":"))
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(temporary, path)
+
+
+def load_json(path, default=None):
+    try:
+        with open(path) as f:
+            return json.load(f)
+    except FileNotFoundError:
+        return default
 
 
 def material_consumption(material):
@@ -472,8 +495,7 @@ def load_state():
 
 def save_state():
     try:
-        with open(STATE_FILE, "w") as f:
-            json.dump({k: v for k, v in STATE.items() if k != "pushkey"}, f)
+        atomic_json(STATE_FILE, {k: v for k, v in STATE.items() if k != "pushkey"})
     except Exception as e:
         log(f"state save failed: {e}")
 
@@ -499,6 +521,24 @@ PWA_SETTINGS = {
     "led": "setledswitch",
     "carpetBoost": "setAutoBoost",
     "softAlongWall": "setSoftAlongWall",
+    "avoidFallingDown": "setAvoidFallingDown",
+    "batteryProtection": "setBatteryProtection",
+    "carpetAutoRecognize": "carpetAutoRecognize",
+    "carpetDepthClean": "setCarpetDepthClean",
+    "carpetMop": "setCarpetMop",
+    "hallwayDoubleClean": "hallwaySweepTwoCount",
+    "kitchenBathroomLast": "kitchenToiletLastSweep",
+    "roomMaterial": "roomMaterial",
+}
+PWA_SETTING_FIELDS = {
+    "avoidFallingDown": "avoidFallingDown",
+    "batteryProtection": "BPSwitch",
+    "carpetAutoRecognize": "carpetAutoRecognize",
+    "carpetDepthClean": "carpetDepthClean",
+    "carpetMop": "mopCarpet",
+    "hallwayDoubleClean": "hallwaySweepTwoCount",
+    "kitchenBathroomLast": "kitchenToiletLastSweep",
+    "roomMaterial": "roomMaterial",
 }
 PWA_REMOTE_DIRECTIONS = {
     "forward": (0.3, 0.0),
@@ -664,26 +704,109 @@ def import_cloud_record(payload, clean_id=""):
     return record
 
 
-def fetch_cloud_record(record):
-    if not STATE.get("app_cookie"):
-        raise ValueError("Open Cleaning history in the official app once to enable recording downloads")
-    clean_id = record["id"].rsplit(":", 1)[0]
-    common = STATE.get("app_request_params") or {}
-    params = {key: common[key] for key in ("countryId", "from", "lang", "mcc")
-              if isinstance(common.get(key), str)}
-    params.update({"devType": "3", "sn": ROBOT_SN, "cleanId": clean_id,
-                   "taskid": secrets.token_hex(16)})
-    headers = {"host": "q.smart.360.cn", "cookie": STATE["app_cookie"],
-               "content-length": "0"}
-    status, _, body = relay_http("GET", "/clean/record/getOne?" + urlencode(params),
-                                 headers, b"", "pwa-history")
-    payload = json.loads(body)
-    if status != 200 or payload.get("errno") != 0:
-        raise ValueError(payload.get("errmsg") or "The recording could not be downloaded")
-    imported = import_cloud_record(payload, clean_id)
-    if not imported or not imported.get("map"):
-        raise ValueError("This cleaning run has no saved map")
-    return imported
+def validate_map_document(document):
+    if not isinstance(document, dict):
+        raise ValueError("Invalid map document")
+    width, height = document.get("width"), document.get("height")
+    encoded = document.get("map")
+    if (not isinstance(width, int) or isinstance(width, bool)
+            or not isinstance(height, int) or isinstance(height, bool)
+            or not 1 <= width <= 4096 or not 1 <= height <= 4096
+            or width * height > 16777216
+            or not isinstance(encoded, str) or not 1 <= len(encoded) <= 24000000):
+        raise ValueError("Invalid map dimensions or compressed data")
+    try:
+        base64.b64decode(encoded.replace(" ", "+"), validate=True)
+    except (ValueError, TypeError) as error:
+        raise ValueError("Invalid compressed map data") from error
+    clean_id = document.get("cleanId") or document.get("cleanId2")
+    if clean_id is not None and (not isinstance(clean_id, (str, int)) or len(str(clean_id)) > 180):
+        raise ValueError("Invalid map cleaning ID")
+    return copy.deepcopy(document)
+
+
+def validate_imported_history(record):
+    if not isinstance(record, dict):
+        raise ValueError("Invalid cleaning history entry")
+    record_id = record.get("id")
+    started = record.get("startedAt")
+    ended = record.get("endedAt")
+    if (not isinstance(record_id, str) or len(record_id) > 200
+            or not all(isinstance(value, int) and not isinstance(value, bool)
+                       for value in (started, ended))
+            or not 0 <= started <= ended <= 4102444800000
+            or not record_id.endswith(f":{started}")):
+        raise ValueError("Invalid cleaning history identity or timestamps")
+    result = {"id": record_id, "startedAt": started, "endedAt": ended,
+              "cleanArea": record.get("cleanArea", 0),
+              "cleanTime": record.get("cleanTime", 0), "mode": record.get("mode"),
+              "track": record.get("track", [])}
+    for key in ("cleanArea", "cleanTime"):
+        value = result[key]
+        if (not isinstance(value, (int, float)) or isinstance(value, bool)
+                or not math.isfinite(value) or not 0 <= value <= 100000000):
+            raise ValueError(f"Invalid {key}")
+    if result["mode"] is not None and (not isinstance(result["mode"], str) or len(result["mode"]) > 60):
+        raise ValueError("Invalid cleaning mode")
+    track = result["track"]
+    if not isinstance(track, list) or len(track) > 10000:
+        raise ValueError("Invalid cleaning trail")
+    for point in track:
+        if (not isinstance(point, list) or len(point) != 2
+                or any(not isinstance(value, (int, float)) or isinstance(value, bool)
+                       or not math.isfinite(value) or abs(value) > 100000000 for value in point)):
+            raise ValueError("Invalid cleaning trail coordinates")
+    if record.get("map") is not None:
+        result["map"] = validate_map_document(record["map"])
+    return result
+
+
+def export_local_backup():
+    maps = []
+    for entry in saved_map_entries():
+        _, content = read_saved_map(entry["id"])
+        maps.append({"name": entry.get("name", "Saved map"),
+                     "document": json.loads(content)})
+    return {"format": "360-local-backup", "version": 1,
+            "exportedAt": int(time.time() * 1000), "maps": maps,
+            "history": STATE.get("history", [])}
+
+
+def import_local_backup(payload):
+    if not isinstance(payload, dict) or payload.get("format") != "360-local-backup" or payload.get("version") != 1:
+        raise ValueError("Choose a 360 Local version 1 backup")
+    maps, history = payload.get("maps"), payload.get("history")
+    if (not isinstance(maps, list) or not isinstance(history, list)
+            or len(maps) > 100 or len(history) > 100):
+        raise ValueError("Backups can contain at most 100 maps and 100 cleaning runs")
+    imported_maps = 0
+    for item in maps:
+        if not isinstance(item, dict) or not isinstance(item.get("name", ""), str):
+            raise ValueError("Invalid saved map entry")
+        document = validate_map_document(item.get("document"))
+        existing = saved_map_entries()
+        before = len(existing)
+        save_map_snapshot(document, item.get("name", ""), collection=1)
+        imported_maps += len(saved_map_entries()) - before
+    known = {record.get("id"): record for record in STATE.get("history", [])}
+    imported_history = 0
+    for item in history:
+        record = validate_imported_history(item)
+        current = known.get(record["id"])
+        if current is None:
+            STATE.setdefault("history", []).append(record)
+            known[record["id"]] = record
+            imported_history += 1
+        elif record.get("map") and not current.get("map"):
+            current.update(record)
+            imported_history += 1
+    STATE["history"].sort(key=lambda record: record.get("startedAt", 0))
+    del STATE["history"][:-100]
+    if imported_history:
+        STATE["history_updated_at"] = int(time.time() * 1000)
+    save_state()
+    pwa_publish()
+    return {"maps": imported_maps, "history": imported_history}
 
 
 def update_track(status):
@@ -746,8 +869,10 @@ def pwa_snapshot():
         "consumables": STATE.get("material_status") or {},
         "updatedAt": STATE.get("last_status_at"),
         "mapUpdatedAt": STATE.get("map_updated_at"),
+        "savedMapsUpdatedAt": STATE.get("saved_maps_updated_at"),
         "historyUpdatedAt": STATE.get("history_updated_at"),
         "schedulesUpdatedAt": STATE.get("schedules_updated_at"),
+        "quietHours": quiet_hours_view(),
         "serverTime": int(time.time() * 1000),
     }
 
@@ -1015,6 +1140,260 @@ def prepare_room_names(room_names):
     return str(clean_id), map_id, area_setting
 
 
+def polygon_ring(vertices):
+    if not isinstance(vertices, list) or not 3 <= len(vertices) <= 512:
+        raise ValueError("Room polygons must have between 3 and 512 vertices")
+    ring = []
+    for point in vertices:
+        if (not isinstance(point, list) or len(point) != 2
+                or any(not isinstance(value, int) or isinstance(value, bool) or abs(value) > 10000000
+                       for value in point)):
+            raise ValueError("Room polygon coordinates must be integer millimetres")
+        point = list(point)
+        if not ring or ring[-1] != point:
+            ring.append(point)
+    if len(ring) > 1 and ring[0] == ring[-1]:
+        ring.pop()
+    changed = True
+    while changed and len(ring) >= 3:
+        changed = False
+        for index in range(len(ring)):
+            previous = ring[index - 1]
+            current = ring[index]
+            following = ring[(index + 1) % len(ring)]
+            if ((current[0] - previous[0]) * (following[1] - current[1])
+                    == (current[1] - previous[1]) * (following[0] - current[0])):
+                ring.pop(index)
+                changed = True
+                break
+    if len(ring) < 3 or polygon_area(ring) == 0:
+        raise ValueError("Room polygon has no area")
+    return ring
+
+
+def polygon_area(ring):
+    return sum(a[0] * b[1] - b[0] * a[1]
+               for a, b in zip(ring, ring[1:] + ring[:1]))
+
+
+def point_on_segment(point, a, b):
+    return ((point[0] - a[0]) * (b[1] - a[1]) == (point[1] - a[1]) * (b[0] - a[0])
+            and min(a[0], b[0]) <= point[0] <= max(a[0], b[0])
+            and min(a[1], b[1]) <= point[1] <= max(a[1], b[1]))
+
+
+def segments_intersect(a, b, c, d):
+    ab_c = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+    ab_d = (b[0] - a[0]) * (d[1] - a[1]) - (b[1] - a[1]) * (d[0] - a[0])
+    cd_a = (d[0] - c[0]) * (a[1] - c[1]) - (d[1] - c[1]) * (a[0] - c[0])
+    cd_b = (d[0] - c[0]) * (b[1] - c[1]) - (d[1] - c[1]) * (b[0] - c[0])
+    if ((ab_c > 0) != (ab_d > 0) and ab_c and ab_d
+            and (cd_a > 0) != (cd_b > 0) and cd_a and cd_b):
+        return True
+    return ((ab_c == 0 and point_on_segment(c, a, b))
+            or (ab_d == 0 and point_on_segment(d, a, b))
+            or (cd_a == 0 and point_on_segment(a, c, d))
+            or (cd_b == 0 and point_on_segment(b, c, d)))
+
+
+def validate_simple_polygon(ring):
+    count = len(ring)
+    for first in range(count):
+        a, b = ring[first], ring[(first + 1) % count]
+        for second in range(first + 1, count):
+            if second == first or second == (first + 1) % count or first == (second + 1) % count:
+                continue
+            c, d = ring[second], ring[(second + 1) % count]
+            if segments_intersect(a, b, c, d):
+                raise ValueError("Room polygon intersects itself")
+    return ring
+
+
+def clip_polygon(ring, start, end, side):
+    direction = (end[0] - start[0], end[1] - start[1])
+
+    def distance(point):
+        return (direction[0] * (point[1] - start[1])
+                - direction[1] * (point[0] - start[0])) * side
+
+    output = []
+    previous = ring[-1]
+    previous_distance = distance(previous)
+    for current in ring:
+        current_distance = distance(current)
+        previous_inside = previous_distance >= 0
+        current_inside = current_distance >= 0
+        if previous_inside != current_inside:
+            fraction = Fraction(previous_distance, previous_distance - current_distance)
+            output.append([
+                round(Fraction(previous[0]) + fraction * (current[0] - previous[0])),
+                round(Fraction(previous[1]) + fraction * (current[1] - previous[1])),
+            ])
+        if current_inside:
+            output.append(list(current))
+        previous, previous_distance = current, current_distance
+    return output
+
+
+def polygon_fragments(vertices):
+    fragments = []
+    pending = [vertices]
+    while pending:
+        ring = pending.pop()
+        if len(ring) > 1 and ring[0] == ring[-1]:
+            ring.pop()
+        simplified = []
+        for point in ring:
+            if not simplified or simplified[-1] != point:
+                simplified.append(point)
+        positions = {}
+        repeated = None
+        for index, point in enumerate(simplified):
+            key = tuple(point)
+            if key in positions:
+                repeated = (positions[key], index)
+                break
+            positions[key] = index
+        if repeated:
+            first, second = repeated
+            pending.extend((simplified[first:second], simplified[second:] + simplified[:first]))
+            continue
+        try:
+            ring = validate_simple_polygon(polygon_ring(simplified))
+        except ValueError:
+            continue
+        fragments.append(ring)
+    return fragments
+
+
+def split_room_polygon(vertices, line):
+    ring = validate_simple_polygon(polygon_ring(vertices))
+    if (not isinstance(line, list) or len(line) != 4
+            or any(not isinstance(value, int) or isinstance(value, bool) or abs(value) > 10000000
+                   for value in line)):
+        raise ValueError("Draw a cut line using integer millimetre coordinates")
+    start, end = line[:2], line[2:]
+    if start == end:
+        raise ValueError("The cut line must have two different endpoints")
+    fragments = polygon_fragments(clip_polygon(ring, start, end, 1))
+    fragments += polygon_fragments(clip_polygon(ring, start, end, -1))
+    if len(fragments) != 2:
+        raise ValueError("The cut must divide the room into exactly two connected areas")
+    if sum(abs(polygon_area(fragment)) for fragment in fragments) != abs(polygon_area(ring)):
+        raise ValueError("The cut geometry is too small or imprecise; draw a different line")
+    return fragments
+
+
+def merge_room_polygons(first, second):
+    rings = [validate_simple_polygon(polygon_ring(vertices)) for vertices in (first, second)]
+    rings = [ring if polygon_area(ring) > 0 else list(reversed(ring)) for ring in rings]
+    split_edges = []
+    for source, other in ((rings[0], rings[1]), (rings[1], rings[0])):
+        for index, a in enumerate(source):
+            b = source[(index + 1) % len(source)]
+            direction = (b[0] - a[0], b[1] - a[1])
+            points = {tuple(a), tuple(b)}
+            for other_index, c in enumerate(other):
+                d = other[(other_index + 1) % len(other)]
+                if direction[0] * (d[1] - c[1]) != direction[1] * (d[0] - c[0]):
+                    continue
+                if direction[0] * (c[1] - a[1]) != direction[1] * (c[0] - a[0]):
+                    continue
+                for point in (c, d):
+                    if point_on_segment(point, a, b):
+                        points.add(tuple(point))
+            ordered = sorted(points, key=lambda point: Fraction(
+                (point[0] - a[0]) * direction[0] + (point[1] - a[1]) * direction[1],
+                direction[0] ** 2 + direction[1] ** 2))
+            split_edges.extend(zip(ordered, ordered[1:]))
+    counts = {}
+    for edge in split_edges:
+        counts[edge] = counts.get(edge, 0) + 1
+    if any(count > 1 for count in counts.values()):
+        raise ValueError("Rooms overlap and cannot be merged")
+    exterior = []
+    shared = 0
+    for edge in split_edges:
+        if (edge[1], edge[0]) in counts:
+            if edge < (edge[1], edge[0]):
+                shared += 1
+            continue
+        exterior.append(edge)
+    if not shared:
+        raise ValueError("Rooms must share a boundary to be merged")
+    outgoing = {}
+    for edge in exterior:
+        outgoing.setdefault(edge[0], []).append(edge)
+    if any(len(edges) != 1 for edges in outgoing.values()):
+        raise ValueError("The merged room would have holes, fragments, or an ambiguous boundary")
+    start = min(exterior)
+    current = start
+    used = set()
+    ring = [list(start[0])]
+    while current not in used:
+        used.add(current)
+        ring.append(list(current[1]))
+        candidates = outgoing.get(current[1], [])
+        if len(candidates) != 1:
+            raise ValueError("The merged room has an incomplete boundary")
+        current = candidates[0]
+    if current != start or len(used) != len(exterior):
+        raise ValueError("Rooms must form one connected area without holes")
+    return validate_simple_polygon(polygon_ring(ring))
+
+
+def prepare_room_geometry(request):
+    if not isinstance(request, dict) or request.get("action") not in ("split", "merge"):
+        raise ValueError("Choose split or merge")
+    action = request["action"]
+    room_ids = request.get("roomIds")
+    expected = 1 if action == "split" else 2
+    if (not isinstance(room_ids, list) or len(room_ids) != expected
+            or any(not isinstance(room_id, int) or isinstance(room_id, bool) for room_id in room_ids)
+            or len(set(room_ids)) != len(room_ids)):
+        raise ValueError("Select the required room or rooms")
+    try:
+        document = load_map_document()
+        area_setting = copy.deepcopy(document["smartArea"])
+        rooms = area_setting["value"]
+        map_id = document["mapId"]
+        clean_id = document.get("cleanId") or document.get("cleanId2")
+        if not isinstance(rooms, list) or not clean_id or not isinstance(map_id, int) or map_id < 0:
+            raise ValueError
+    except (FileNotFoundError, ValueError, KeyError, TypeError):
+        raise ValueError("The current map has no editable rooms")
+    by_id = {room.get("id"): room for room in rooms if isinstance(room, dict)}
+    if any(room_id not in by_id for room_id in room_ids):
+        raise ValueError("Selected rooms are not on the current map")
+    if action == "split":
+        source = by_id[room_ids[0]]
+        pieces = split_room_polygon(source.get("vertexs") or source.get("vertices"), request.get("line"))
+        replacement = copy.deepcopy(source)
+        used_ids = set(by_id)
+        new_id = next((candidate for candidate in range(max(used_ids) + 1, max(used_ids) + 65)
+                       if candidate not in used_ids), None)
+        if new_id is None:
+            raise ValueError("No room IDs are available")
+        replacement["vertexs"] = pieces[0]
+        replacement.pop("vertices", None)
+        added = copy.deepcopy(source)
+        added.update({"id": new_id, "vertexs": pieces[1]})
+        added.pop("vertices", None)
+        area_setting["value"] = [item for room in rooms
+                                 for item in ((replacement, added) if room is source else (room,))]
+    else:
+        first, second = (by_id[room_id] for room_id in room_ids)
+        merged = merge_room_polygons(first.get("vertexs") or first.get("vertices"),
+                                     second.get("vertexs") or second.get("vertices"))
+        replacement = copy.deepcopy(first)
+        replacement["vertexs"] = merged
+        replacement.pop("vertices", None)
+        area_setting["value"] = [replacement if room is first else room
+                                 for room in rooms if room is not second]
+    area_setting["activeIds"] = []
+    return str(clean_id), map_id, area_setting
+
+
 def prepare_zone_cleaning(zones, repeats):
     if (not isinstance(zones, list) or not zones or len(zones) > 8
             or not isinstance(repeats, int) or isinstance(repeats, bool)
@@ -1231,6 +1610,53 @@ def schedule_worker():
         time.sleep(15)
 
 
+def quiet_hours_view():
+    strategy = STATE.get("cleaning_strategy") or {}
+    entries = strategy.get("value") if isinstance(strategy, dict) else None
+    quiet = next((entry for entry in entries or []
+                  if isinstance(entry, dict) and entry.get("active") is False), None)
+    if quiet is None:
+        return {"available": bool(entries), "enabled": False, "start": "22:00", "end": "08:00"}
+
+    def clock(value):
+        try:
+            seconds = int(value)
+        except (TypeError, ValueError):
+            return "00:00"
+        return f"{seconds // 3600 % 24:02d}:{seconds // 60 % 60:02d}"
+
+    return {"available": True, "enabled": bool(quiet.get("unlock")),
+            "start": clock(quiet.get("startTime")), "end": clock(quiet.get("endTime"))}
+
+
+def prepare_quiet_hours(request):
+    if not isinstance(request, dict) or not isinstance(request.get("enabled"), bool):
+        raise ValueError("Choose whether quiet hours are enabled")
+    start, end = request.get("start"), request.get("end")
+    if (not isinstance(start, str) or not isinstance(end, str)
+            or not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", start)
+            or not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", end)):
+        raise ValueError("Choose valid 24-hour start and end times")
+    if start == end:
+        raise ValueError("Quiet-hour start and end times must differ")
+
+    def seconds(clock):
+        hour, minute = (int(part) for part in clock.split(":"))
+        return hour * 3600 + minute * 60
+
+    strategy = copy.deepcopy(STATE.get("cleaning_strategy") or {})
+    entries = strategy.get("value") if isinstance(strategy.get("value"), list) else []
+    timers = [entry for entry in entries if isinstance(entry, dict) and entry.get("active") is True]
+    quiet = {"active": False, "startTime": seconds(start), "endTime": seconds(end),
+             "unlock": request["enabled"], "period": list(range(7))}
+    try:
+        timezone = ZoneInfo(SCHEDULE_TIMEZONE)
+        offset = datetime.datetime.now(timezone).utcoffset().total_seconds() / 3600
+    except Exception:
+        offset = 0.0
+    return {"timeZone": offset, "appendMode": True, "value": timers + [quiet]}
+
+
 def pwa_authenticated(headers):
     if len(PWA_TOKEN) < 16:
         return False
@@ -1332,6 +1758,10 @@ def pwa_handle_http(conn, method, path, headers, body, peer):
         if clean_path == "/pwa/api/status" and method in ("GET", "HEAD"):
             if not STATE.get("material_status") and ROBOT_PUSH.get("conn"):
                 send_robot_command("21015", {}, usid="pwa")
+            if (ROBOT_PUSH.get("conn")
+                    and time.time() - STATE.get("cleaning_strategy_at", 0) > 60):
+                STATE["cleaning_strategy_at"] = time.time()
+                send_robot_command("21002", {}, usid="pwa")
             return json_response(200, pwa_snapshot())
         if clean_path == "/pwa/api/history" and method in ("GET", "HEAD"):
             history = [{key: value for key, value in record.items()
@@ -1344,13 +1774,8 @@ def pwa_handle_http(conn, method, path, headers, body, peer):
             if record is None:
                 return json_response(404, {"error": "Cleaning run not found"})
             if not record.get("map"):
-                if not STATE.get("app_cookie"):
-                    return json_response(409, {
-                        "error": "Open Cleaning history in the official app once to enable recording downloads"})
-                try:
-                    record = fetch_cloud_record(record)
-                except (ValueError, AttributeError) as error:
-                    return json_response(502, {"error": str(error)})
+                return json_response(409, {
+                    "error": "This older run has no locally captured map or trail. Only metadata is available."})
             return json_response(200, record)
         if clean_path == "/pwa/api/schedules" and method in ("GET", "HEAD"):
             return json_response(200, {"schedules": STATE.get("schedules", []),
@@ -1397,6 +1822,100 @@ def pwa_handle_http(conn, method, path, headers, body, peer):
                 save_state()
             pwa_publish()
             return json_response(200, result)
+        if clean_path == "/pwa/api/backup" and method in ("GET", "HEAD"):
+            try:
+                backup = export_local_backup()
+            except (ValueError, FileNotFoundError) as error:
+                return json_response(409, {"error": str(error)})
+            return json_response(200, backup, 'Content-Disposition: attachment; filename="360-local-backup.json"\r\n')
+        if clean_path == "/pwa/api/backup" and method == "POST":
+            if len(body) > 33554432:
+                return json_response(413, {"error": "Backup files must be smaller than 32 MB"})
+            try:
+                result = import_local_backup(json.loads(body))
+            except (ValueError, AttributeError, TypeError) as error:
+                return json_response(400, {"error": str(error) or "Invalid backup"})
+            return json_response(200, result)
+        if clean_path == "/pwa/api/maps" and method in ("GET", "HEAD"):
+            maps = [{key: value for key, value in entry.items() if key != "identity"}
+                    for entry in reversed(saved_map_entries())]
+            return json_response(200, {"maps": maps})
+        if clean_path == "/pwa/api/maps" and method == "POST":
+            try:
+                request = json.loads(body or b"{}")
+                entry = save_map_snapshot(load_map_document(), request.get("name", ""), collection=1)
+            except (ValueError, AttributeError, FileNotFoundError) as error:
+                return json_response(400, {"error": str(error) or "Map could not be saved"})
+            return json_response(201, {"map": {key: value for key, value in entry.items()
+                                                   if key != "identity"}})
+        if clean_path == "/pwa/api/map" and method in ("PUT", "DELETE"):
+            map_id = parse_qs(path.partition("?")[2]).get("id", [""])[0]
+            entry = saved_map_entry(map_id)
+            if entry is None:
+                return json_response(404, {"error": "Saved map not found"})
+            if method == "DELETE":
+                with SAVED_MAPS_LOCK:
+                    entries = [item for item in saved_map_entries() if item.get("id") != map_id]
+                    atomic_json(SAVED_MAPS_FILE, entries)
+                    try:
+                        os.remove(saved_map_path(map_id))
+                    except FileNotFoundError:
+                        pass
+                result = {"deleted": True}
+            else:
+                try:
+                    name = json.loads(body or b"{}").get("name", "").strip()
+                    if not name or len(name) > 60:
+                        raise ValueError("Map names must be between 1 and 60 characters")
+                except (ValueError, AttributeError) as error:
+                    return json_response(400, {"error": str(error) or "Invalid map name"})
+                with SAVED_MAPS_LOCK:
+                    entries = saved_map_entries()
+                    current = next(item for item in entries if item.get("id") == map_id)
+                    current["name"] = name
+                    atomic_json(SAVED_MAPS_FILE, entries)
+                result = {"renamed": True, "name": name}
+            STATE["saved_maps_updated_at"] = int(time.time() * 1000)
+            save_state()
+            pwa_publish()
+            return json_response(200, result)
+        if clean_path == "/pwa/api/map/export" and method in ("GET", "HEAD"):
+            map_id = parse_qs(path.partition("?")[2]).get("id", [""])[0]
+            try:
+                entry, content = read_saved_map(map_id)
+            except (ValueError, FileNotFoundError) as error:
+                return json_response(404, {"error": str(error)})
+            disposition = f'Content-Disposition: attachment; filename="360-map-{map_id}.json"\r\n'
+            return respond(200, "application/json", content, disposition)
+        if clean_path == "/pwa/api/map/restore" and method == "POST":
+            if not ROBOT_PUSH.get("conn"):
+                return json_response(409, {"error": "Robot is offline"})
+            try:
+                request = json.loads(body or b"{}")
+                entry, content = read_saved_map(request.get("id"))
+                archive_current_map()
+                data = {"cmd": "changeMap", "cleanId": entry["cleanId"],
+                        "downUrl": saved_map_download(entry), "md5": entry["md5"]}
+            except (ValueError, AttributeError, FileNotFoundError, KeyError) as error:
+                return json_response(400, {"error": str(error) or "Invalid saved map"})
+            taskid = secrets.token_hex(8)
+            if not send_robot_command("21025", data, usid="pwa", taskid=taskid):
+                return json_response(503, {"error": "Command could not be sent"})
+            log(f"   PWA map restore requested: id={entry['id']} cleanId={entry['cleanId']}")
+            return json_response(202, {"accepted": True, "taskid": taskid, "id": entry["id"]})
+        if clean_path == "/pwa/api/rooms/geometry" and method == "POST":
+            if not ROBOT_PUSH.get("conn"):
+                return json_response(409, {"error": "Robot is offline"})
+            try:
+                request = json.loads(body or b"{}")
+                clean_id, map_id, area_setting = prepare_room_geometry(request)
+            except (ValueError, AttributeError) as error:
+                return json_response(400, {"error": str(error) or "Invalid room geometry"})
+            taskid = secrets.token_hex(8)
+            if not save_area_setting(clean_id, area_setting, "pwa", taskid, cmd="", map_id=map_id):
+                return json_response(503, {"error": "Command could not be sent"})
+            log(f"   PWA room {request['action']}: cleanId={clean_id} mapId={map_id}")
+            return json_response(200, {"sent": True, "action": request["action"], "taskid": taskid})
         if clean_path == "/pwa/api/rooms" and method == "POST":
             try:
                 request = json.loads(body or b"{}")
@@ -1448,6 +1967,24 @@ def pwa_handle_http(conn, method, path, headers, body, peer):
             if not send_robot_command("21022", {"cmd": mode}, usid="pwa", taskid=taskid):
                 return json_response(503, {"error": "Command could not be sent"})
             return json_response(202, {"accepted": True, "taskid": taskid, "mode": mode})
+        if clean_path == "/pwa/api/quiet-hours" and method in ("GET", "HEAD"):
+            return json_response(200, quiet_hours_view())
+        if clean_path == "/pwa/api/quiet-hours" and method == "POST":
+            if not ROBOT_PUSH.get("conn"):
+                return json_response(409, {"error": "Robot is offline"})
+            try:
+                data = prepare_quiet_hours(json.loads(body or b"{}"))
+            except (ValueError, AttributeError) as error:
+                return json_response(400, {"error": str(error) or "Invalid quiet hours"})
+            taskid = secrets.token_hex(8)
+            if not send_robot_command("21001", data, usid="pwa", taskid=taskid):
+                return json_response(503, {"error": "Command could not be sent"})
+            STATE["cleaning_strategy"] = data
+            STATE["cleaning_strategy_at"] = int(time.time() * 1000)
+            save_state()
+            pwa_publish()
+            return json_response(202, {"accepted": True, "taskid": taskid,
+                                       "quietHours": quiet_hours_view()})
         if clean_path == "/pwa/api/settings" and method == "POST":
             try:
                 request = json.loads(body or b"{}")
@@ -1460,6 +1997,9 @@ def pwa_handle_http(conn, method, path, headers, body, peer):
                     raise ValueError("Volume must be between 0 and 10")
                 if setting != "volume" and value not in (0, 1):
                     raise ValueError("Switch value must be 0 or 1")
+                if (setting in PWA_SETTING_FIELDS
+                        and PWA_SETTING_FIELDS[setting] not in (STATE.get("last_status") or {})):
+                    raise ValueError("This preference is not reported by the robot")
             except (ValueError, AttributeError, KeyError) as error:
                 return json_response(400, {"error": str(error) or "Unknown setting"})
             if not ROBOT_PUSH.get("conn"):
@@ -1598,15 +2138,106 @@ def jbody(errno=0, data=None, errmsg="Succeeded"):
                       ensure_ascii=False).encode()
 
 
+def map_identity(document):
+    if not isinstance(document, dict):
+        return None
+    clean_id = document.get("cleanId") or document.get("cleanId2")
+    map_id = document.get("mapId")
+    if clean_id is None and map_id is None:
+        return None
+    return f"{clean_id or ''}:{map_id if map_id is not None else ''}"
+
+
+def saved_map_entries():
+    entries = load_json(SAVED_MAPS_FILE, [])
+    return entries if isinstance(entries, list) else []
+
+
+def saved_map_entry(map_id):
+    if not isinstance(map_id, str) or not re.fullmatch(r"[0-9a-f]{24}", map_id):
+        return None
+    return next((entry for entry in saved_map_entries()
+                 if isinstance(entry, dict) and entry.get("id") == map_id), None)
+
+
+def saved_map_path(map_id):
+    if not isinstance(map_id, str) or not re.fullmatch(r"[0-9a-f]{24}", map_id):
+        raise ValueError("Invalid saved map ID")
+    return os.path.join(MAPS_DIR, map_id + ".json")
+
+
+def read_saved_map(map_id):
+    entry = saved_map_entry(map_id)
+    if entry is None:
+        raise ValueError("Saved map not found")
+    with open(saved_map_path(map_id), "rb") as f:
+        content = f.read()
+    if hashlib.md5(content).hexdigest() != entry.get("md5"):
+        raise ValueError("Saved map failed its integrity check")
+    return entry, content
+
+
+def save_map_snapshot(document, name="", collection=0):
+    if not isinstance(document, dict) or not document.get("map"):
+        raise ValueError("Map is not available")
+    if not isinstance(name, str) or len(name.strip()) > 60:
+        raise ValueError("Map names must be at most 60 characters")
+    content = json.dumps(document, ensure_ascii=False, separators=(",", ":")).encode()
+    digest = hashlib.md5(content).hexdigest()
+    identity = map_identity(document)
+    with SAVED_MAPS_LOCK:
+        entries = saved_map_entries()
+        existing = next((entry for entry in entries
+                         if entry.get("identity") == identity and entry.get("md5") == digest), None)
+        if existing:
+            return existing
+        map_id = secrets.token_hex(12)
+        entry = {
+            "id": map_id,
+            "name": name.strip() or f"Map {len(entries) + 1}",
+            "identity": identity,
+            "cleanId": str(document.get("cleanId") or document.get("cleanId2") or map_id),
+            "mapId": document.get("mapId"),
+            "createdAt": int(time.time() * 1000),
+            "isCollection": 1 if collection else 0,
+            "md5": digest,
+            "size": len(content),
+        }
+        temporary = saved_map_path(map_id) + ".tmp"
+        with open(temporary, "wb") as f:
+            f.write(content)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(temporary, saved_map_path(map_id))
+        entries.append(entry)
+        atomic_json(SAVED_MAPS_FILE, entries)
+    STATE["saved_maps_updated_at"] = int(time.time() * 1000)
+    save_state()
+    pwa_publish()
+    log(f"   -> saved map snapshot {map_id} ({len(content)} bytes)")
+    return entry
+
+
+def archive_current_map():
+    document = load_json(MAP_FILE)
+    if document and document.get("map"):
+        clean_id = document.get("cleanId") or document.get("cleanId2") or "previous"
+        save_map_snapshot(document, f"Previous map {clean_id}")
+
+
+def saved_map_download(entry):
+    return f"http://{FAKE_IP}:{HTTP_PORT}/clean/record/downloadMap?id={entry['id']}"
+
+
 def store_map(document):
     if not isinstance(document, dict) or not document.get("map"):
         return False
     if not document.get("width") or not document.get("height"):
         return False
-    temporary = MAP_FILE + ".tmp"
-    with open(temporary, "w") as f:
-        json.dump(document, f, separators=(",", ":"))
-    os.replace(temporary, MAP_FILE)
+    previous = load_json(MAP_FILE)
+    if previous and map_identity(previous) != map_identity(document):
+        archive_current_map()
+    atomic_json(MAP_FILE, document)
     STATE["map_updated_at"] = int(time.time() * 1000)
     save_state()
     pwa_publish()
@@ -1789,6 +2420,12 @@ def fake_response(method, path, headers, body, c, local_ip=""):
                     configure_remote_endpoint(evt.get("data"))
                 else:
                     update_remote_position(evt.get("data"))
+            elif it in (21002, "21002"):
+                strategy = evt.get("data")
+                if isinstance(strategy, dict):
+                    STATE["cleaning_strategy"] = strategy
+                    STATE["cleaning_strategy_at"] = int(time.time() * 1000)
+                    save_state()
             elif it == 21015:
                 STATE["material_status"] = evt.get("data")
                 STATE["material_status_at"] = int(time.time() * 1000)
@@ -1826,6 +2463,10 @@ def fake_response(method, path, headers, body, c, local_ip=""):
             "q": "", "t": "", "nickname": "local", "username": "local",
             "avatarUrl": "", "mAvatarUrl": "", "sn": ROBOT_SN, "hardware": "S7",
             "support": SUPPORT_BLOB})
+    if path.startswith("/clean/bind/bind"):
+        return 200, "application/json", jbody(0, {
+            "sn": ROBOT_SN, "imageUrl": "https://p.ssl.qhimg.com/t01047fcf6ee991aeb9.png",
+            "nickName": "360 S7", "hardware": "S7", "support": SUPPORT_BLOB})
     if "GetList" in path or "getDevList" in path:
         st = STATE.get("last_status") or {}
         dev = {
@@ -1910,11 +2551,96 @@ def fake_response(method, path, headers, body, c, local_ip=""):
             return 200, "application/json", jbody(100, errmsg="Area settings are not available")
         return 200, "application/json", jbody(0, {
             "areaSetting": json.dumps(area_setting, separators=(",", ":"), ensure_ascii=False)})
-    if path.startswith("/clean/record/getOne"):
+    if path.startswith("/clean/record/getList"):
+        records = [{"cleanId": record.get("id", "").rsplit(":", 1)[0],
+                    "startTime": record.get("startedAt", 0) // 1000,
+                    "cleanTime": record.get("cleanTime", 0),
+                    "cleanArea": record.get("cleanArea", 0),
+                    "subMode": record.get("mode") or "smart"}
+                   for record in reversed(STATE.get("history", [])) if record.get("id")]
+        return 200, "application/json", jbody(0, {"list": records})
+    if path.startswith("/clean/record/getBackupMapList"):
+        entries = []
+        for entry in reversed(saved_map_entries()):
+            entries.append({
+                "cleanId": entry["cleanId"],
+                "startTime": entry.get("createdAt", 0) // 1000,
+                "isCollection": entry.get("isCollection", 0),
+                "mapName": entry.get("name", "Saved map"),
+                "record": {},
+                "backupMap": {"downUrl": saved_map_download(entry),
+                              "name": entry.get("name", "Saved map"),
+                              "md5": entry["md5"]},
+            })
+        return 200, "application/json", jbody(0, {"list": entries})
+    if path.startswith("/clean/record/downloadMap"):
+        map_id = parse_qs(path.partition("?")[2]).get("id", [""])[0]
         try:
-            record = load_map_document()
-        except (FileNotFoundError, ValueError):
-            return 200, "application/json", jbody(100, errmsg="Map is not available")
+            _, content = read_saved_map(map_id)
+        except (ValueError, FileNotFoundError):
+            return 404, "application/json", jbody(404, errmsg="Saved map not found")
+        return 200, "application/json", content
+    if path.startswith("/clean/record/updateMapName"):
+        clean_id = params.get("cleanId", [""])[0]
+        name = params.get("mapName", [""])[0].strip()
+        if not name or len(name) > 60:
+            return 200, "application/json", jbody(100, errmsg="Invalid map name")
+        with SAVED_MAPS_LOCK:
+            entries = saved_map_entries()
+            matches = [entry for entry in entries if entry.get("cleanId") == clean_id]
+            if not matches:
+                return 200, "application/json", jbody(404, errmsg="Saved map not found")
+            matches[-1]["name"] = name
+            atomic_json(SAVED_MAPS_FILE, entries)
+        return 200, "application/json", jbody(0)
+    if path.startswith("/clean/record/delMapByIds"):
+        ids = set(params.get("ids", [""])[0].split(","))
+        with SAVED_MAPS_LOCK:
+            entries = saved_map_entries()
+            removed = [entry for entry in entries if entry.get("id") in ids
+                       or entry.get("cleanId") in ids]
+            entries = [entry for entry in entries if entry not in removed]
+            atomic_json(SAVED_MAPS_FILE, entries)
+            for entry in removed:
+                try:
+                    os.remove(saved_map_path(entry["id"]))
+                except FileNotFoundError:
+                    pass
+        return 200, "application/json", jbody(0)
+    if path.startswith("/clean/record/collect") or path.startswith("/clean/record/unCollect"):
+        clean_id = params.get("cleanId", [""])[0]
+        collecting = path.startswith("/clean/record/collect")
+        entries = saved_map_entries()
+        matching = next((entry for entry in reversed(entries)
+                         if entry.get("cleanId") == clean_id), None)
+        if collecting and matching is None:
+            try:
+                document = load_map_document()
+                if str(document.get("cleanId") or document.get("cleanId2")) == clean_id:
+                    save_map_snapshot(document, collection=1)
+                else:
+                    return 200, "application/json", jbody(404, errmsg="Map is not available locally")
+            except (FileNotFoundError, ValueError) as error:
+                return 200, "application/json", jbody(404, errmsg=str(error))
+        else:
+            if matching is None:
+                return 200, "application/json", jbody(404, errmsg="Saved map not found")
+            with SAVED_MAPS_LOCK:
+                matching["isCollection"] = 1 if collecting else 0
+                atomic_json(SAVED_MAPS_FILE, entries)
+        return 200, "application/json", jbody(0)
+    if path.startswith("/clean/record/getOne"):
+        clean_id = parse_qs(path.partition("?")[2]).get("cleanId", [""])[0]
+        local = next((record for record in reversed(STATE.get("history", []))
+                      if record.get("id", "").rsplit(":", 1)[0] == clean_id and record.get("map")), None)
+        if local is not None:
+            record = copy.deepcopy(local["map"])
+            record["posArray"] = local.get("track", [])
+        else:
+            try:
+                record = load_map_document()
+            except (FileNotFoundError, ValueError):
+                return 200, "application/json", jbody(100, errmsg="Map is not available")
         record["SN"] = ROBOT_SN
         return 200, "application/json", jbody(0, {"record": record})
     if path.startswith("/clean/ad/applist"):

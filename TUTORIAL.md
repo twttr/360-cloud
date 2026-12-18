@@ -20,8 +20,10 @@ After setup:
   home or over Tailscale.
 - Firmware updates are answered with `hasNew:0`.
 
-360 account login, SMS, and captcha still use the real vendor service. The app
-also needs its current account `pushKey` to decrypt battery and map updates.
+The official app receives local login credentials and its app `pushKey` from
+your service. It does not need vendor login, SMS, captcha, or credential capture
+for normal use. Experimental first-time AP provisioning is documented separately
+in `fakecloud/README.md`.
 
 ## 2. Prerequisites
 
@@ -33,7 +35,7 @@ You need:
 - A way to change LAN DNS answers through your router or DNS provider
 - Tailscale on the NAS and phone for remote access
 - A publicly trusted TLS certificate; a Tailscale certificate is suitable
-- An HTTPS inspection tool if you want to use the official app
+- PyCryptodome on a computer only if you use the experimental AP provisioning CLI
 
 Use your own robot, account, and network. Do not expose the service directly to
 the public Internet, and do not commit `.env`, `data/`, certificates, or keys.
@@ -169,8 +171,7 @@ In the Tailscale admin console:
 5. Disable any separate DNS filtering profile on the iPhone to avoid competing
    DNS routes.
 
-This DNS configuration is for device operation. Temporarily disable it whenever
-you need to perform a fresh account login.
+This DNS configuration applies to both robot and app operation.
 
 ## 8. Register the robot with your cloud
 
@@ -200,58 +201,28 @@ map events should appear in the log.
 
 ## 9. Connect the official iOS app
 
-### Capture your current app credentials
+The app and robot use different push keys. The local `/common/user/login`
+response issues and stores `app_pushkey` and `app_sid` automatically, and the
+local `/clean/bind/bind` response describes the configured S7.
 
-The app and robot use different push keys. `app_pushkey` and `app_sid` must match
-the app's current account session; otherwise the app acknowledges packets but
-cannot decrypt battery or map data.
+On an existing installation, inspect `data/config.json` and remove
+`/common/user/`, `/clean/bind`, and the broad `/clean/record/` entry from
+`relay_paths`. These paths are local in the current `config.example.json`.
+Restart the container after changing the file.
 
-If you do not already have these values, capture a fresh real login:
-
-1. Temporarily disable Tailscale Split DNS and any separate DNS filtering
-   profile on the iPhone so the app reaches the real 360 service.
-2. Configure your HTTPS inspection tool on your computer and iPhone, including
-   its iOS CA and SSL proxying for `q.smart.360.cn`, following the tool's iOS
-   setup guide.
-3. Force-close and reopen the app. Log out and back in if a fresh login is needed.
-4. Find the `POST /common/user/login` request.
-5. In its JSON response, copy `data.pushKey` and `data.sid`.
-
-These are account credentials. Store them only in your private local state.
-
-### Install the credentials on the NAS
-
-Stop the service before editing the state file, because running robot telemetry
-also writes it:
-
-```bash
-cd 360-cloud/fakecloud
-sudo docker compose stop fakecloud
-sudo nano data/state.json
-```
-
-Preserve the existing fields and add or update:
-
-```json
-"app_pushkey": "PASTE_PUSHKEY_HERE",
-"app_sid": "PASTE_SID_HERE"
-```
-
-Keep the JSON valid, including commas between fields. Then start the service:
-
-```bash
-sudo docker compose start fakecloud
-```
-
-### Open the app
-
-1. Re-enable Tailscale and its DNS on the iPhone.
-2. Force-close and reopen the 360 app.
+1. Enable Tailscale and its DNS on the iPhone.
+2. Force-close and reopen the 360 app, then sign in through the app.
 3. Open the robot page and wait about 20 seconds.
 4. Check that the robot is online and that battery percentage and map appear.
 5. Test a command you can safely observe, such as pause or docking.
 
-If you log in again later and the session credentials change, repeat this step.
+Local sign-in does not verify a vendor account and does not need SMS or captcha.
+Keep the service on trusted networks only. If app data stops decrypting, sign
+out and back in so it receives the latest locally generated session values.
+
+For deliberate first-time Wi-Fi pairing through the robot's AP, see the
+experimental `provision.py` instructions in `fakecloud/README.md`. That workflow
+is separate from app sign-in and is not needed for an already paired robot.
 
 ## 10. Test local command injection
 
@@ -328,15 +299,15 @@ disk space quickly.
 
 ### App shows the robot but no battery or map
 
-The usual cause is an outdated `app_pushkey` or `app_sid`. Capture the current
-real login response, stop the container, update `data/state.json`, and start it
-again. Wait about 20 seconds after reopening the robot page.
+Sign out and back in locally so the app receives the latest `app_pushkey` and
+`app_sid`. Wait about 20 seconds after reopening the robot page. If login itself
+fails, verify that `/common/user/` is not in `relay_paths`.
 
-### Login, SMS, or captcha fails
+### App cannot sign in locally
 
-Disable the 360 Split DNS override and any separate DNS filtering profile on the
-iPhone, then log in through the real service. Re-enable Tailscale afterward and
-update the app credentials if the login created a new session.
+Remove `/common/user/` and `/clean/bind` from `relay_paths`, restart the
+container, and retry. Local sign-in does not require a real vendor account, SMS,
+or captcha.
 
 ### App works at home but not away
 
@@ -353,8 +324,8 @@ Test from another LAN device or through the Docker bridge instead.
 ### App starts crashing after experimental responses
 
 Stop changing responses and return to `config.example.json`. If cached bad data
-persists, reinstalling the app clears it, but you will need to log in and capture
-the resulting app credentials again.
+persists, reinstalling the app clears it; the next local sign-in issues fresh app
+credentials automatically.
 
 ## Rollback
 
@@ -363,8 +334,9 @@ the resulting app credentials again.
 3. Force-close and reopen the app.
 
 The robot should register with the vendor cloud again. The fake cloud does not
-change firmware or persistent robot settings. Keep your private `data/` backup
-if you intend to return to the local setup later.
+change firmware. Map, room, schedule, and preference changes remain on the robot
+until replaced or reset. Keep your private `data/` backup if you intend to return
+to the local setup later.
 
 ## Other 360 models
 

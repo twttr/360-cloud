@@ -12,12 +12,14 @@ For a complete from-scratch walkthrough, follow [TUTORIAL.md](TUTORIAL.md).
 - Cleaning, pause, docking, settings, and reboot commands
 - Live status, cleaning maps, consumables, and command responses
 - Official iOS app device control, battery percentage, and live map
-- Installable local PWA with live status, labeled maps, room renaming, room/zone/spot cleaning, no-go zones, virtual walls, recurring schedules, consumables, device settings, manual remote control, and controls
+- Installable local PWA with live status, labeled maps, room renaming/splitting/merging, saved-map restore, room/zone/spot cleaning, no-go zones, virtual walls, recurring schedules, quiet hours, consumables, device settings, and manual remote control
+- Authenticated local backup import/export for saved maps and captured cleaning history
 - Remote app access through Tailscale
 - Firmware-update blocking and optional relay to the real 360 cloud
 
-Account login, captcha, and SMS still use the real 360 service. After login, the
-app can control the robot through the local cloud.
+The official app can sign in with locally issued credentials and bind to the robot
+without contacting the vendor. Initial AP Wi-Fi provisioning is a separate,
+experimental companion workflow documented in `fakecloud/README.md`.
 
 ## Requirements
 
@@ -95,19 +97,21 @@ The restriction editor adds rectangular no-go zones and virtual walls, and can r
 existing restrictions. Recurring schedules support whole-home, selected-room, and
 zone/spot cleaning through dedicated map pickers and 24-hour time controls.
 Completed runs are kept in a local cleaning history; select a run to open
-its map and replay its trail. Existing runs are imported when the official app
-retrieves its history through the cloud relay, and their recordings can then be
-downloaded on demand. The responsive layout supports phones and desktop screens.
-The PWA uses a separate local login and does not need the official app's session
-credentials.
+its map and replay its trail. Saved-map snapshots support local save, restore,
+rename, delete, and individual export. **Saved maps & backup** also exports or
+imports all saved maps and captured history without the vendor cloud. Older runs
+whose maps were never captured remain metadata-only. The responsive layout
+supports phones and desktop screens. The PWA uses a separate local login and does
+not need the official app's session credentials.
 
 ## Official app login
 
-Temporarily disable the 360 DNS redirection and any separate DNS filtering
-profile on the phone, then log in to the real service. Re-enable Tailscale
-afterward. The app's current `pushKey` and SID are stored locally in
-`fakecloud/data/state.json` and are required to encrypt status and map updates
-correctly.
+With the supplied `config.example.json`, `/common/user/` and `/clean/bind/` are
+handled locally. The service returns a new local SID and app `pushKey`, so the
+official app does not need a vendor login, SMS, or captcha. Existing deployments
+should remove `/common/user/`, `/clean/bind`, and the broad `/clean/record/`
+entry from `relay_paths` in `data/config.json`. Keep the service private: local
+sign-in does not authenticate against a vendor account.
 
 ## Privacy
 
