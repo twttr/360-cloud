@@ -638,6 +638,123 @@ p {
   font-size: 21px;
 }
 
+.remote-card {
+  margin-top: 16px;
+  padding: 17px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: var(--surface);
+}
+
+.remote-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.remote-heading > div {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.remote-heading strong {
+  font-size: 13px;
+}
+
+.remote-heading span,
+#remote-note {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+#remote-toggle {
+  min-width: 68px;
+  min-height: 38px;
+  padding: 7px 13px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  color: var(--green);
+  background: var(--green-soft);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+#remote-toggle.active {
+  color: var(--danger);
+  background: #f8ecea;
+}
+
+.remote-pad {
+  display: grid;
+  grid-template-columns: repeat(3, 64px);
+  grid-template-rows: repeat(2, 64px);
+  gap: 10px;
+  justify-content: center;
+  margin: 22px 0 18px;
+}
+
+.remote-direction,
+.remote-release {
+  border: 1px solid var(--line);
+  color: var(--green);
+  background: #f0f3ef;
+  font-size: 23px;
+  font-weight: 700;
+  cursor: pointer;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.remote-direction {
+  border-radius: 50%;
+}
+
+.remote-direction[aria-pressed="true"] {
+  border-color: var(--green);
+  color: #fff;
+  background: var(--green);
+}
+
+.remote-direction.forward {
+  grid-column: 2;
+}
+
+.remote-direction.left {
+  grid-column: 1;
+  grid-row: 2;
+}
+
+.remote-direction.right {
+  grid-column: 3;
+  grid-row: 2;
+}
+
+.remote-release {
+  grid-column: 2;
+  grid-row: 2;
+  border-radius: 18px;
+  color: var(--muted);
+  background: var(--surface);
+  font-size: 12px;
+}
+
+#remote-note {
+  margin: 12px 0 0;
+  line-height: 1.5;
+  text-align: center;
+}
+
+#remote-toggle:disabled,
+.remote-direction:disabled,
+.remote-release:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 .power-card {
   margin-top: 16px;
   padding: 17px;

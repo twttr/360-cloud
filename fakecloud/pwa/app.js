@@ -5,6 +5,7 @@ const loginError = document.querySelector("#login-error");
 const commandButtons = [...document.querySelectorAll("[data-action]")];
 const powerButtons = [...document.querySelectorAll("[data-power]")];
 const settingButtons = [...document.querySelectorAll("[data-setting]")];
+const remoteDirectionButtons = [...document.querySelectorAll("[data-remote]")];
 const volumeInput = document.querySelector("#volume");
 const volumeValue = document.querySelector("#volume-value");
 const connectionNote = document.querySelector("#connection-note");
@@ -39,6 +40,10 @@ let eventSource;
 let toastTimer;
 let latestSnapshot;
 let commandPending = false;
+let remoteSession;
+let remoteDirection;
+let remoteMoveTimer;
+let remotePending = false;
 let loadedMapAt;
 let mapRequested = false;
 let mapLoading = false;
@@ -71,6 +76,7 @@ async function api(path, options = {}) {
 
 function showLogin(message = "") {
   closeEvents();
+  resetRemoteControl();
   app.hidden = true;
   loginView.hidden = false;
   loginError.textContent = message;
@@ -728,6 +734,7 @@ function render(snapshot) {
   latestSnapshot = snapshot;
   const status = snapshot.status || {};
   const online = Boolean(snapshot.online);
+  if (!online && remoteSession) resetRemoteControl();
   const battery = number(status.elecReal ?? status.elec);
   document.querySelector("#robot-name").textContent = snapshot.robot?.model || "360 S7";
   const badge = document.querySelector("#online-badge");
@@ -752,7 +759,7 @@ function render(snapshot) {
     loadSchedules();
   }
   commandButtons.forEach(button => {
-    button.disabled = !online || commandPending;
+    button.disabled = !online || commandPending || Boolean(remoteSession);
   });
   const power = status.workNoisy;
   const knownPower = powerButtons.some(button => button.dataset.power === power);
@@ -780,6 +787,7 @@ function render(snapshot) {
     document.querySelector("#restriction-save").disabled = restrictionSaving || !online;
   }
   if (roomNameDialog.open) updateRoomNameControls();
+  updateRemoteControls();
 }
 
 async function refresh() {
@@ -954,6 +962,150 @@ powerButtons.forEach(button => {
   });
 });
 
+function clearRemoteMovement() {
+  clearInterval(remoteMoveTimer);
+  remoteMoveTimer = undefined;
+  remoteDirection = undefined;
+}
+
+function updateRemoteControls() {
+  const online = Boolean(latestSnapshot?.online);
+  const active = Boolean(remoteSession);
+  const toggle = document.querySelector("#remote-toggle");
+  toggle.disabled = !online || remotePending || commandPending;
+  toggle.textContent = active ? "Stop" : "Start";
+  toggle.classList.toggle("active", active);
+  toggle.setAttribute("aria-pressed", String(active));
+  document.querySelector("#remote-pad").hidden = !active;
+  document.querySelector("#remote-status").textContent = remotePending
+    ? active ? "Stopping remote mode…" : "Starting remote mode…"
+    : active ? "Remote mode active" : "Remote mode is off";
+  remoteDirectionButtons.forEach(button => {
+    button.disabled = !online || !active || remotePending;
+    button.setAttribute("aria-pressed", String(button.dataset.remote === remoteDirection));
+  });
+  document.querySelector("#remote-release").disabled = !online || !active || remotePending;
+}
+
+function resetRemoteControl() {
+  clearRemoteMovement();
+  remoteSession = undefined;
+  remotePending = false;
+  updateRemoteControls();
+}
+
+function remoteMovementError(error) {
+  clearRemoteMovement();
+  if (error.status === 401) showLogin("Your session has expired. Enter the access token again.");
+  else {
+    if (error.status === 409) resetRemoteControl();
+    else updateRemoteControls();
+    showToast(error.message);
+  }
+}
+
+async function sendRemoteMove() {
+  if (!remoteSession || !remoteDirection) return;
+  const session = remoteSession;
+  const direction = remoteDirection;
+  try {
+    await api("api/remote", { method: "POST", body: JSON.stringify({ action: "move", session, direction }) });
+  } catch (error) {
+    if (session === remoteSession && direction === remoteDirection) remoteMovementError(error);
+  }
+}
+
+function beginRemoteDirection(direction) {
+  if (!remoteSession || remotePending || remoteDirection === direction) return;
+  clearRemoteMovement();
+  remoteDirection = direction;
+  updateRemoteControls();
+  sendRemoteMove();
+  remoteMoveTimer = setInterval(sendRemoteMove, 450);
+}
+
+function endRemoteDirection(direction) {
+  if (direction && remoteDirection !== direction) return;
+  const session = remoteSession;
+  clearRemoteMovement();
+  updateRemoteControls();
+  if (!session) return;
+  api("api/remote", { method: "POST", body: JSON.stringify({ action: "release", session }) })
+    .catch(remoteMovementError);
+}
+
+async function toggleRemoteControl() {
+  if (remotePending) return;
+  if (remoteSession) {
+    const session = remoteSession;
+    remotePending = true;
+    clearRemoteMovement();
+    updateRemoteControls();
+    try {
+      await api("api/remote", { method: "POST", body: JSON.stringify({ action: "stop", session }) });
+      showToast("Remote control stopped");
+    } catch (error) {
+      if (error.status === 401) showLogin("Your session has expired. Enter the access token again.");
+      else showToast(error.message);
+    } finally {
+      resetRemoteControl();
+    }
+    return;
+  }
+  remotePending = true;
+  updateRemoteControls();
+  try {
+    const response = await api("api/remote", { method: "POST", body: JSON.stringify({ action: "start" }) });
+    remoteSession = response.session;
+    showToast("Remote control active");
+  } catch (error) {
+    if (error.status === 401) showLogin("Your session has expired. Enter the access token again.");
+    else showToast(error.message);
+  } finally {
+    remotePending = false;
+    updateRemoteControls();
+  }
+}
+
+document.querySelector("#remote-toggle").addEventListener("click", toggleRemoteControl);
+document.querySelector("#remote-release").addEventListener("click", () => endRemoteDirection());
+remoteDirectionButtons.forEach(button => {
+  const direction = button.dataset.remote;
+  button.addEventListener("pointerdown", event => {
+    event.preventDefault();
+    button.setPointerCapture(event.pointerId);
+    beginRemoteDirection(direction);
+  });
+  ["pointerup", "pointercancel", "lostpointercapture"].forEach(type => {
+    button.addEventListener(type, () => endRemoteDirection(direction));
+  });
+  button.addEventListener("contextmenu", event => event.preventDefault());
+});
+
+const remoteKeys = { ArrowUp: "forward", KeyW: "forward", ArrowLeft: "left", KeyA: "left", ArrowRight: "right", KeyD: "right" };
+document.addEventListener("keydown", event => {
+  if (!remoteSession || /^(INPUT|SELECT|TEXTAREA)$/.test(event.target.tagName)) return;
+  const direction = remoteKeys[event.code];
+  if (!direction) return;
+  event.preventDefault();
+  if (!event.repeat) beginRemoteDirection(direction);
+});
+document.addEventListener("keyup", event => {
+  const direction = remoteKeys[event.code];
+  if (direction) endRemoteDirection(direction);
+});
+window.addEventListener("blur", () => endRemoteDirection());
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) endRemoteDirection();
+});
+window.addEventListener("pagehide", () => {
+  if (remoteSession) {
+    const body = JSON.stringify({ action: "stop", session: remoteSession });
+    navigator.sendBeacon("api/remote", new Blob([body], { type: "application/json" }));
+  }
+  resetRemoteControl();
+});
+
 async function sendDeviceSetting(setting, value) {
   commandPending = true;
   if (latestSnapshot) render(latestSnapshot);
@@ -1023,6 +1175,7 @@ loginForm.addEventListener("submit", async event => {
 });
 
 document.querySelector("#logout").addEventListener("click", async () => {
+  if (remoteSession) await toggleRemoteControl();
   try {
     await api("api/session", { method: "DELETE" });
   } finally {

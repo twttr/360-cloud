@@ -484,6 +484,13 @@ PWA_SETTINGS = {
     "carpetBoost": "setAutoBoost",
     "softAlongWall": "setSoftAlongWall",
 }
+PWA_REMOTE_DIRECTIONS = {
+    "forward": (0.3, 0.0),
+    "left": (0.0, 1.5),
+    "right": (0.0, -1.5),
+}
+REMOTE_CONTROL = {"session": None, "moving": False, "last_move": 0.0, "packet_id": 0}
+REMOTE_CONTROL_LOCK = threading.Lock()
 PWA_STATIC = {
     "": ("index.html", "text/html; charset=utf-8"),
     "index.html": ("index.html", "text/html; charset=utf-8"),
@@ -723,6 +730,37 @@ def pwa_publish():
                 subscriber.put_nowait(event)
             except (queue.Empty, queue.Full):
                 pass
+
+
+def close_remote_control(expected_session=None):
+    with REMOTE_CONTROL_LOCK:
+        session = REMOTE_CONTROL.get("session")
+        if expected_session is not None:
+            if not session or not secrets.compare_digest(session, expected_session):
+                return False
+        if not session:
+            return True
+        REMOTE_CONTROL.update({"session": None, "moving": False, "last_move": 0.0})
+        packet_id = REMOTE_CONTROL["packet_id"]
+    sent = True
+    for offset in range(3):
+        data = {"ctrlCode": 4000, "time": int(time.time() * 1000), "packId": packet_id + offset}
+        sent = send_robot_command("21037", data, usid="pwa", taskid=secrets.token_hex(8)) and sent
+    with REMOTE_CONTROL_LOCK:
+        REMOTE_CONTROL["packet_id"] = packet_id + 3
+    return sent
+
+
+def remote_control_watchdog():
+    while True:
+        with REMOTE_CONTROL_LOCK:
+            session = REMOTE_CONTROL.get("session")
+            stale = (session and REMOTE_CONTROL["moving"]
+                     and time.monotonic() - REMOTE_CONTROL["last_move"] > 1.5)
+        if stale:
+            log("   PWA remote control heartbeat expired; stopping movement")
+            close_remote_control(session)
+        time.sleep(0.2)
 
 
 def load_map_document():
@@ -1269,6 +1307,55 @@ def pwa_handle_http(conn, method, path, headers, body, peer):
                 return json_response(503, {"error": "Command could not be sent"})
             return json_response(202, {"accepted": True, "taskid": taskid,
                                        "setting": setting, "value": value})
+        if clean_path == "/pwa/api/remote" and method == "POST":
+            try:
+                request = json.loads(body or b"{}")
+                action = request.get("action")
+                if action not in ("start", "move", "release", "stop"):
+                    raise ValueError("Unknown remote-control action")
+            except (ValueError, AttributeError) as error:
+                return json_response(400, {"error": str(error) or "Invalid remote-control request"})
+            if not ROBOT_PUSH.get("conn"):
+                return json_response(409, {"error": "Robot is offline"})
+            if action == "start":
+                close_remote_control()
+                session = secrets.token_hex(16)
+                with REMOTE_CONTROL_LOCK:
+                    REMOTE_CONTROL.update({"session": session, "moving": False, "last_move": 0.0})
+                if not send_robot_command("21026", "", usid="pwa", taskid=secrets.token_hex(8), raw=True):
+                    close_remote_control(session)
+                    return json_response(503, {"error": "Remote control could not be started"})
+                return json_response(202, {"accepted": True, "active": True, "session": session})
+            session = request.get("session")
+            if not isinstance(session, str):
+                return json_response(400, {"error": "Remote-control session is required"})
+            with REMOTE_CONTROL_LOCK:
+                current = REMOTE_CONTROL.get("session")
+                if not current or not secrets.compare_digest(current, session):
+                    return json_response(409, {"error": "Remote-control session has expired"})
+                if action == "move":
+                    direction = request.get("direction")
+                    if direction not in PWA_REMOTE_DIRECTIONS:
+                        return json_response(400, {"error": "Unknown remote-control direction"})
+                    speed_v, speed_w = PWA_REMOTE_DIRECTIONS[direction]
+                    REMOTE_CONTROL["moving"] = True
+                    REMOTE_CONTROL["last_move"] = time.monotonic()
+                else:
+                    speed_v, speed_w = 0.0, 0.0
+                    REMOTE_CONTROL["moving"] = False
+                REMOTE_CONTROL["packet_id"] += 1
+                packet_id = REMOTE_CONTROL["packet_id"]
+            if action == "stop":
+                if not close_remote_control(session):
+                    return json_response(503, {"error": "Remote control could not be stopped"})
+                return json_response(200, {"active": False})
+            data = {"ctrlCode": 3013,
+                    "ctrlParams": {"speedV": speed_v, "speedW": speed_w,
+                                   "time": int(time.time() * 1000)},
+                    "packId": packet_id}
+            if not send_robot_command("21037", data, usid="pwa", taskid=secrets.token_hex(8)):
+                return json_response(503, {"error": "Movement command could not be sent"})
+            return json_response(202, {"accepted": True, "active": True})
         if clean_path == "/pwa/api/clean-rooms" and method == "POST":
             try:
                 request = json.loads(body or b"{}")
@@ -2028,6 +2115,7 @@ def push_local(conn, peer, first_chunk):
         stop.set()
         if ROBOT_PUSH.get("conn") is conn:
             ROBOT_PUSH["conn"] = None
+            close_remote_control()
             pwa_publish()
             log(f"PUSH {peer} robot command channel disarmed")
         with APP_PUSH_LOCK:
@@ -2270,6 +2358,7 @@ def main():
         log("TLS listener DISABLED (TLS_PORT=0)")
     threading.Thread(target=nextdns_watchdog, daemon=True).start()
     threading.Thread(target=schedule_worker, daemon=True).start()
+    threading.Thread(target=remote_control_watchdog, daemon=True).start()
     while True:
         time.sleep(3600)
 
