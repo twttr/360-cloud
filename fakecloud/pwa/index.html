@@ -199,15 +199,20 @@
           </label>
           <div class="schedule-form-row">
             <label>
-              <span>Time</span>
-              <input id="schedule-time" type="time" value="09:00" required>
+              <span>Time (24-hour)</span>
+              <div class="schedule-time-input">
+                <select id="schedule-hour" aria-label="Hour" required></select>
+                <span aria-hidden="true">:</span>
+                <select id="schedule-minute" aria-label="Minute" required></select>
+              </div>
             </label>
             <label>
               <span>Target</span>
               <select id="schedule-target" required>
                 <option value="all">Whole home</option>
                 <option value="rooms">Selected rooms</option>
-                <option value="zone">Current zone or spot</option>
+                <option value="zone">Custom zone</option>
+                <option value="spot">Spot</option>
               </select>
             </label>
             <label>
@@ -217,6 +222,13 @@
                 <option value="2">2 passes</option>
               </select>
             </label>
+          </div>
+          <div id="schedule-target-selection" class="schedule-target-selection" hidden>
+            <div>
+              <strong id="schedule-selection-title">Choose a cleaning target</strong>
+              <span id="schedule-selection-summary"></span>
+            </div>
+            <button id="schedule-choose" type="button">Choose on map</button>
           </div>
           <fieldset class="schedule-days">
             <legend>Repeat on</legend>
@@ -246,6 +258,25 @@
       <p class="local-note">Controlled by your local cloud. Live updates arrive automatically.</p>
     </main>
   </div>
+
+  <dialog id="schedule-map-dialog" class="history-dialog schedule-map-dialog" aria-labelledby="schedule-map-title">
+    <div class="history-dialog-heading">
+      <div>
+        <p class="eyebrow">SCHEDULED CLEANING</p>
+        <h2 id="schedule-map-title">Choose a cleaning target</h2>
+      </div>
+      <button id="schedule-map-close" class="history-close" type="button" aria-label="Close map picker">×</button>
+    </div>
+    <p id="schedule-map-instructions" class="schedule-map-instructions"></p>
+    <div class="history-map-view schedule-map-view">
+      <canvas id="schedule-map-canvas" role="img" aria-label="Choose a scheduled cleaning target on the map."></canvas>
+    </div>
+    <div id="schedule-map-room-list" class="room-list" aria-label="Rooms for this schedule"></div>
+    <div class="schedule-map-actions">
+      <button id="schedule-map-clear" class="text-button" type="button">Clear</button>
+      <button id="schedule-map-apply" class="primary-button" type="button">Use selection</button>
+    </div>
+  </dialog>
 
   <dialog id="history-dialog" class="history-dialog" aria-labelledby="history-dialog-title">
     <div class="history-dialog-heading">

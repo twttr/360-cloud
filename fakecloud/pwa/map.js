@@ -6,6 +6,7 @@ class VacuumMap {
     this.offsetX = 0;
     this.offsetY = 0;
     this.pointers = new Map();
+    this.rooms = [];
     this.selectedRooms = [];
     this.selectionMode = false;
     this.targetMode = null;

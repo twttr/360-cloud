@@ -10,9 +10,18 @@ const lifetimes = { mainBrush: 300, sideBrush: 200, filter: 150 };
 const vacuumMap = new VacuumMap(document.querySelector("#map-canvas"), handleMapTap, handleZoneDraw);
 const historyMap = new VacuumMap(document.querySelector("#history-map-canvas"));
 const historyDialog = document.querySelector("#history-dialog");
+const scheduleMap = new VacuumMap(
+  document.querySelector("#schedule-map-canvas"), handleScheduleMapTap, handleScheduleZoneDraw
+);
+const scheduleDialog = document.querySelector("#schedule-map-dialog");
 let activeHistory;
 let selectedRooms = [];
 let selectedZone = null;
+let scheduleRooms = [];
+let scheduleZone = null;
+let scheduleSpot = null;
+let scheduleDraftRooms = [];
+let scheduleDraftZone = null;
 let cleaningMode = null;
 let eventSource;
 let toastTimer;
@@ -88,6 +97,12 @@ function duration(seconds, compact = false) {
 function area(value) {
   const parsed = number(value);
   return parsed === null ? "—" : `${parsed.toLocaleString(undefined, { maximumFractionDigits: 1 })} m²`;
+}
+
+function formatDateTime(date) {
+  return new Intl.DateTimeFormat(undefined, {
+    dateStyle: "medium", timeStyle: "short", hourCycle: "h23"
+  }).format(date);
 }
 
 function stateLabel(snapshot) {
@@ -262,6 +277,7 @@ async function loadMap() {
     loadedMapAt = latestSnapshot?.mapUpdatedAt || Date.now();
     note.textContent = "Tap a room for selective cleaning · Drag to pan";
     updateRoomControls();
+    updateScheduleTargetControls();
   } catch (error) {
     if (error.status === 401) {
       showLogin("Your session has expired. Enter the access token again.");
@@ -287,19 +303,16 @@ async function loadHistory() {
     const list = document.querySelector("#history-list");
     list.replaceChildren();
     document.querySelector("#history-empty").hidden = history.length > 0;
-    const formatter = new Intl.DateTimeFormat(undefined, {
-      dateStyle: "medium", timeStyle: "short"
-    });
     history.forEach(record => {
       const item = document.createElement("button");
       item.type = "button";
       item.className = "history-item";
-      item.setAttribute("aria-label", `Open cleaning map from ${formatter.format(new Date(record.startedAt))}`);
+      item.setAttribute("aria-label", `Open cleaning map from ${formatDateTime(new Date(record.startedAt))}`);
       item.addEventListener("click", () => openHistory(record.id, item));
       const details = document.createElement("div");
       const date = document.createElement("time");
       date.dateTime = new Date(record.startedAt).toISOString();
-      date.textContent = formatter.format(new Date(record.startedAt));
+      date.textContent = formatDateTime(new Date(record.startedAt));
       const mode = document.createElement("span");
       mode.textContent = record.mode === "smart" ? "Smart cleaning" : "Cleaning completed";
       details.append(date, mode);
@@ -319,6 +332,113 @@ async function loadHistory() {
   } finally {
     historyLoading = false;
   }
+}
+
+function updateScheduleTargetControls() {
+  const type = document.querySelector("#schedule-target").value;
+  const rooms = vacuumMap.getRooms();
+  const available = new Set(rooms.map(room => room.id));
+  scheduleRooms = scheduleRooms.filter(id => available.has(id));
+  document.querySelector("#schedule-target-selection").hidden = type === "all";
+  document.querySelector("#schedule-choose").disabled = !vacuumMap.document;
+  const titles = { rooms: "Rooms", zone: "Custom zone", spot: "Spot" };
+  document.querySelector("#schedule-selection-title").textContent = titles[type] || "Cleaning target";
+  let summary = "";
+  if (type === "rooms") {
+    const names = scheduleRooms.map(id => rooms.find(room => room.id === id)?.name || `Room ${id + 1}`);
+    summary = names.length ? names.join(", ") : "No rooms selected";
+  } else if (type === "zone") {
+    summary = scheduleZone ? `${zoneDimensions(scheduleZone)} selected` : "No zone drawn";
+  } else if (type === "spot") {
+    summary = scheduleSpot ? "1.5 × 1.5 m spot selected" : "No spot selected";
+  }
+  document.querySelector("#schedule-selection-summary").textContent = summary;
+  document.querySelector("#schedule-choose").textContent = type === "rooms"
+    ? "Choose rooms" : type === "zone" ? "Draw zone" : "Place spot";
+}
+
+function updateScheduleMapControls() {
+  const type = document.querySelector("#schedule-target").value;
+  const selectingRooms = type === "rooms";
+  const hasSelection = selectingRooms ? scheduleDraftRooms.length > 0 : Boolean(scheduleDraftZone);
+  const titles = { rooms: "Select rooms", zone: "Draw a custom zone", spot: "Place a cleaning spot" };
+  const instructions = {
+    rooms: "Tap rooms in cleaning order. Tap a selected room again to remove it.",
+    zone: "Drag a rectangle over the area to clean.",
+    spot: "Tap the map to place a 1.5 × 1.5 m cleaning area."
+  };
+  document.querySelector("#schedule-map-title").textContent = titles[type];
+  document.querySelector("#schedule-map-instructions").textContent = instructions[type];
+  document.querySelector("#schedule-map-clear").disabled = !hasSelection;
+  document.querySelector("#schedule-map-apply").disabled = !hasSelection;
+  document.querySelector("#schedule-map-apply").textContent = selectingRooms
+    ? `Use ${scheduleDraftRooms.length || ""} room${scheduleDraftRooms.length === 1 ? "" : "s"}`.trim()
+    : type === "zone" ? "Use zone" : "Use spot";
+  scheduleMap.setCleaningTarget(selectingRooms ? null : type, scheduleDraftZone);
+  scheduleMap.setRoomSelection(scheduleDraftRooms, selectingRooms);
+  const list = document.querySelector("#schedule-map-room-list");
+  list.hidden = !selectingRooms;
+  list.replaceChildren();
+  if (!selectingRooms) return;
+  scheduleMap.getRooms().forEach(room => {
+    const order = scheduleDraftRooms.indexOf(room.id);
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "room-chip";
+    button.classList.toggle("selected", order >= 0);
+    button.setAttribute("aria-pressed", String(order >= 0));
+    const badge = document.createElement("span");
+    badge.textContent = order >= 0 ? String(order + 1) : "";
+    const name = document.createElement("span");
+    name.textContent = room.name;
+    button.append(badge, name);
+    button.addEventListener("click", () => {
+      handleScheduleMapTap(room.id);
+    });
+    list.append(button);
+  });
+}
+
+function openScheduleMap() {
+  if (!vacuumMap.document) return;
+  const type = document.querySelector("#schedule-target").value;
+  scheduleDraftRooms = [...scheduleRooms];
+  const selection = type === "spot" ? scheduleSpot : scheduleZone;
+  scheduleDraftZone = selection ? [...selection] : null;
+  scheduleDialog.showModal();
+  scheduleMap.setData(vacuumMap.document);
+  scheduleMap.updateStatus(latestSnapshot?.status, []);
+  updateScheduleMapControls();
+}
+
+function handleScheduleMapTap(roomId, position) {
+  const type = document.querySelector("#schedule-target").value;
+  if (type === "spot") {
+    if (!position) return;
+    scheduleDraftZone = [position[0] - 750, position[1] - 750, position[0] + 750, position[1] + 750];
+  } else if (type === "rooms" && Number.isInteger(roomId)) {
+    const index = scheduleDraftRooms.indexOf(roomId);
+    if (index >= 0) scheduleDraftRooms.splice(index, 1);
+    else scheduleDraftRooms.push(roomId);
+  } else {
+    return;
+  }
+  updateScheduleMapControls();
+}
+
+function handleScheduleZoneDraw(zone) {
+  if (document.querySelector("#schedule-target").value !== "zone") return;
+  scheduleDraftZone = zone;
+  updateScheduleMapControls();
+}
+
+function applyScheduleMapSelection() {
+  const type = document.querySelector("#schedule-target").value;
+  if (type === "rooms") scheduleRooms = [...scheduleDraftRooms];
+  if (type === "zone" && scheduleDraftZone) scheduleZone = [...scheduleDraftZone];
+  if (type === "spot" && scheduleDraftZone) scheduleSpot = [...scheduleDraftZone];
+  scheduleDialog.close();
+  updateScheduleTargetControls();
 }
 
 function scheduleTargetLabel(target) {
@@ -357,8 +477,7 @@ async function loadSchedules() {
       if (schedule.lastRunAt) {
         const result = document.createElement("p");
         result.className = "schedule-result";
-        const date = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" })
-          .format(new Date(schedule.lastRunAt));
+        const date = formatDateTime(new Date(schedule.lastRunAt));
         result.textContent = `${date}: ${schedule.lastRunStatus}`;
         details.append(result);
       }
@@ -421,9 +540,7 @@ async function openHistory(recordId, button) {
     activeHistory = detail;
     const track = Array.isArray(detail.track) ? detail.track : [];
     const date = new Date(detail.startedAt);
-    document.querySelector("#history-dialog-title").textContent = new Intl.DateTimeFormat(undefined, {
-      dateStyle: "medium", timeStyle: "short"
-    }).format(date);
+    document.querySelector("#history-dialog-title").textContent = formatDateTime(date);
     document.querySelector("#history-dialog-area").textContent = area(detail.cleanArea);
     document.querySelector("#history-dialog-time").textContent = duration(detail.cleanTime, true);
     historyMap.setData(detail.map);
@@ -512,6 +629,33 @@ function connectEvents() {
   });
 }
 
+[
+  ["#schedule-hour", 24, 9],
+  ["#schedule-minute", 60, 0]
+].forEach(([selector, count, selected]) => {
+  const input = document.querySelector(selector);
+  for (let value = 0; value < count; value++) {
+    const option = document.createElement("option");
+    option.value = String(value).padStart(2, "0");
+    option.textContent = option.value;
+    option.selected = value === selected;
+    input.append(option);
+  }
+});
+updateScheduleTargetControls();
+document.querySelector("#schedule-target").addEventListener("change", updateScheduleTargetControls);
+document.querySelector("#schedule-choose").addEventListener("click", openScheduleMap);
+document.querySelector("#schedule-map-close").addEventListener("click", () => scheduleDialog.close());
+document.querySelector("#schedule-map-clear").addEventListener("click", () => {
+  scheduleDraftRooms = [];
+  scheduleDraftZone = null;
+  updateScheduleMapControls();
+});
+document.querySelector("#schedule-map-apply").addEventListener("click", applyScheduleMapSelection);
+scheduleDialog.addEventListener("click", event => {
+  if (event.target === scheduleDialog) scheduleDialog.close();
+});
+
 document.querySelector("#room-select-toggle").addEventListener("click", () => setCleaningMode("rooms"));
 document.querySelector("#zone-select-toggle").addEventListener("click", () => setCleaningMode("zone"));
 document.querySelector("#spot-select-toggle").addEventListener("click", () => setCleaningMode("spot"));
@@ -548,12 +692,21 @@ document.querySelector("#schedule-form").addEventListener("submit", async event 
   event.preventDefault();
   const targetType = document.querySelector("#schedule-target").value;
   const repeats = Number(document.querySelector("#schedule-repeats").value);
-  const target = { type: targetType, repeats };
-  if (targetType === "rooms") target.roomIds = selectedRooms;
-  if (targetType === "zone") target.zones = selectedZone ? [selectedZone] : [];
+  const target = { type: targetType === "spot" ? "zone" : targetType, repeats };
+  if (targetType === "rooms") target.roomIds = [...scheduleRooms];
+  if (targetType === "zone") target.zones = scheduleZone ? [scheduleZone] : [];
+  if (targetType === "spot") target.zones = scheduleSpot ? [scheduleSpot] : [];
   const days = [...document.querySelectorAll(".schedule-days input:checked")].map(input => Number(input.value));
   const error = document.querySelector("#schedule-error");
   error.textContent = "";
+  if (targetType === "rooms" && !target.roomIds.length) {
+    error.textContent = "Choose one or more rooms on the map first.";
+    return;
+  }
+  if ((targetType === "zone" || targetType === "spot") && !target.zones.length) {
+    error.textContent = `Choose a ${targetType} on the map first.`;
+    return;
+  }
   const submit = document.querySelector("#schedule-add");
   submit.disabled = true;
   try {
@@ -561,7 +714,7 @@ document.querySelector("#schedule-form").addEventListener("submit", async event 
       method: "POST",
       body: JSON.stringify({
         name: document.querySelector("#schedule-name").value,
-        time: document.querySelector("#schedule-time").value,
+        time: `${document.querySelector("#schedule-hour").value}:${document.querySelector("#schedule-minute").value}`,
         days, target
       })
     });
@@ -615,6 +768,7 @@ historyDialog.addEventListener("click", event => {
 window.addEventListener("resize", () => {
   if (!document.querySelector("#map-view").hidden) vacuumMap.fit();
   if (historyDialog.open) historyMap.fit();
+  if (scheduleDialog.open) scheduleMap.fit();
 });
 
 loginForm.addEventListener("submit", async event => {
