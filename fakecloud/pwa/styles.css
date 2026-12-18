@@ -1484,7 +1484,8 @@ p {
 
 #history-map-canvas,
 #schedule-map-canvas,
-#restriction-map-canvas {
+#restriction-map-canvas,
+#room-geometry-canvas {
   display: block;
   width: 100%;
   height: 100%;

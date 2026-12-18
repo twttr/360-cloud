@@ -465,10 +465,10 @@ function updateGeometryControls() {
 
 function openGeometryEditor() {
   if (!vacuumMap.document) return;
-  geometryMap.setData(vacuumMap.document);
   geometrySaving = false;
-  setGeometryMode("split");
   geometryDialog.showModal();
+  geometryMap.setData(vacuumMap.document);
+  setGeometryMode("split");
   requestAnimationFrame(() => geometryMap.fit());
 }
 
