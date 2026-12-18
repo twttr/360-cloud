@@ -125,8 +125,9 @@ pickers and 24-hour time controls; they run in `SCHEDULE_TIMEZONE`, persist acro
 restarts, and report their last result in the PWA. Manual remote control supports
 press-and-hold forward, left, and right movement using the robot's local UDP
 `21020` protocol at 200 ms intervals, with release-to-stop, keyboard arrows, and a
-server-side watchdog. It falls back to cloud-relayed `21037` commands when UDP replies
-are unavailable. An optional dependency-free WebGL view renders the occupancy map as
+server-side watchdog. Command `21026` re-arms the local session every three seconds;
+it falls back to cloud-relayed `21037` commands when UDP replies are unavailable.
+An optional dependency-free WebGL view renders the occupancy map as
 extruded floors and walls, with a live robot model, orbit/zoom controls, and a follow
 camera. Starting remote mode opens this 3D view automatically; the 2D editor remains
 available through the view toggle.

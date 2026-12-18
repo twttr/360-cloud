@@ -962,6 +962,12 @@ def remote_control_worker(control, session):
                                       taskid=secrets.token_hex(8)):
                 close_remote_control(session)
                 break
+        if time.monotonic() - control["last_arm"] >= 3.0:
+            if not send_robot_command("21026", "", usid="pwa",
+                                      taskid=secrets.token_hex(8), raw=True):
+                close_remote_control(session)
+                break
+            control["last_arm"] = time.monotonic()
         control["stop_event"].wait(max(0.0, 0.2 - (time.monotonic() - started)))
 
 
@@ -985,7 +991,7 @@ def configure_remote_endpoint(data):
     control = {"socket": sock, "lock": threading.Lock(),
                "endpoint": (str(address), port), "missed_replies": 0,
                "cloud_fallback": False, "speed_v": 0.0, "speed_w": 0.0,
-               "stop_event": threading.Event()}
+               "last_arm": time.monotonic(), "stop_event": threading.Event()}
     with REMOTE_CONTROL_LOCK:
         session = REMOTE_CONTROL.get("session")
         if not session:
@@ -993,6 +999,7 @@ def configure_remote_endpoint(data):
             return False
         previous = REMOTE_CONTROL.get("udp")
         if previous and previous["endpoint"] == control["endpoint"]:
+            previous["last_arm"] = time.monotonic()
             close_remote_udp(control)
             return True
         REMOTE_CONTROL["udp"] = control
