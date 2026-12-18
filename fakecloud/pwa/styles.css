@@ -1782,9 +1782,9 @@ p {
     grid-template-areas:
       "hero map"
       "controls map"
-      "settings map"
-      "consumables map"
       "lifetime map"
+      "settings settings"
+      "consumables consumables"
       "schedules schedules"
       "history history"
       "note note";
@@ -1804,6 +1804,8 @@ p {
   }
 
   .map-section {
+    position: sticky;
+    top: 20px;
     grid-area: map;
     align-self: start;
   }
@@ -1846,12 +1848,80 @@ p {
   }
 
   .map-view {
-    height: clamp(500px, calc(100dvh - 180px), 780px);
-    min-height: 500px;
+    height: clamp(420px, calc(100dvh - 330px), 680px);
+    min-height: 420px;
   }
 
   .control-button {
     min-height: 105px;
+  }
+
+  .settings-card {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 36px;
+    padding: 8px 24px;
+  }
+
+  .volume-setting,
+  .quiet-hours-form {
+    grid-column: 1 / -1;
+  }
+
+  .volume-setting {
+    border-bottom: 0;
+  }
+
+  .settings-card .setting-row {
+    border-top: 1px solid var(--line);
+  }
+
+  .consumables-card {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 24px;
+    padding: 8px 24px;
+  }
+
+  .consumable + .consumable {
+    padding-left: 24px;
+    border-top: 0;
+    border-left: 1px solid var(--line);
+  }
+
+  .schedules-section {
+    display: grid;
+    grid-template-columns: minmax(300px, 0.8fr) minmax(0, 1.4fr);
+    gap: 0 28px;
+  }
+
+  .schedules-section > .section-heading {
+    grid-column: 1 / -1;
+  }
+
+  .schedule-form {
+    grid-column: 1;
+    align-self: start;
+  }
+
+  .schedule-list {
+    grid-column: 2;
+    grid-row: 2;
+    grid-template-columns: 1fr;
+    align-self: start;
+    margin-top: 0;
+  }
+
+  .schedule-empty {
+    grid-column: 2;
+    grid-row: 2;
+    margin-top: 0;
+  }
+}
+
+@media (min-width: 1400px) {
+  .history-list {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
 
