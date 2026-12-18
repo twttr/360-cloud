@@ -698,6 +698,23 @@ def update_track(status):
     STATE["track"] = track
 
 
+def update_remote_position(data):
+    if not isinstance(data, dict):
+        return
+    x, y = data.get("x"), data.get("y")
+    if any(not isinstance(value, (int, float)) or isinstance(value, bool)
+           or not math.isfinite(value) for value in (x, y)):
+        return
+    status = dict(STATE.get("last_status") or {})
+    status["pos"] = [x, y]
+    angle = data.get("angle")
+    if (isinstance(angle, (int, float)) and not isinstance(angle, bool)
+            and math.isfinite(angle)):
+        status["phi"] = angle
+    STATE["last_status"] = status
+    STATE["last_status_at"] = int(time.time() * 1000)
+
+
 def pwa_snapshot():
     return {
         "online": ROBOT_PUSH.get("conn") is not None,
@@ -1325,6 +1342,12 @@ def pwa_handle_http(conn, method, path, headers, body, peer):
                 if not send_robot_command("21026", "", usid="pwa", taskid=secrets.token_hex(8), raw=True):
                     close_remote_control(session)
                     return json_response(503, {"error": "Remote control could not be started"})
+                status = STATE.get("last_status") or {}
+                if status.get("mode") in ("charge", "charging") or status.get("state") == 2:
+                    if not send_robot_command("21012", {"cmd": "stop"}, usid="pwa",
+                                              taskid=secrets.token_hex(8)):
+                        close_remote_control(session)
+                        return json_response(503, {"error": "Charging could not be stopped"})
                 return json_response(202, {"accepted": True, "active": True, "session": session})
             session = request.get("session")
             if not isinstance(session, str):
@@ -1592,6 +1615,8 @@ def fake_response(method, path, headers, body, c, local_ip=""):
                 STATE["last_status"] = status
                 STATE["last_status_at"] = int(time.time() * 1000)
                 save_state()
+            elif it in (21020, 21037, "21020", "21037"):
+                update_remote_position(evt.get("data"))
             elif it == 21015:
                 STATE["material_status"] = evt.get("data")
                 STATE["material_status_at"] = int(time.time() * 1000)

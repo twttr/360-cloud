@@ -120,7 +120,9 @@ schedules support whole-home, room, zone, and spot cleaning through dedicated ma
 pickers and 24-hour time controls; they run in `SCHEDULE_TIMEZONE`, persist across
 restarts, and report their last result in the PWA. Manual remote control supports
 press-and-hold forward, left, and right movement through cloud-relayed command
-`21037`, with release-to-stop, keyboard arrows, and a server-side watchdog. On iOS,
+`21037`, with release-to-stop, keyboard arrows, and a server-side watchdog. Starting
+remote mode stops charging when necessary, and remote position replies update the
+live map. On iOS,
 use **Share → Add to Home Screen** to install it.
 
 Set `PWA_TOKEN` before using it. The token is exchanged for an HTTP-only,
@@ -137,7 +139,8 @@ commands require authentication. The browser API is under `/pwa/api/`:
 - `POST /settings` with `{"setting":"volume|led|carpetBoost|softAlongWall","value":0}`:
   device settings through command `21024`; volume accepts integers 0–10 and the
   other settings accept `0` or `1`
-- `POST /remote`: `start` issues command `21026` and returns a session ID;
+- `POST /remote`: `start` issues command `21026`, stops charging if needed, and
+  returns a session ID;
   `move` accepts `forward`, `left`, or `right` through `21037`; `release` sends
   zero speed; and `stop` exits remote mode. Movement requires periodic requests
   and is stopped when the heartbeat is stale for 1.5 seconds
