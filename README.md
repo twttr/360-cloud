@@ -86,9 +86,12 @@ The PWA includes live robot status, battery, cleaning metrics, and an interactiv
 map with room names, live robot position, and a cleaning trail. Use **Select
 rooms** to tap rooms in cleaning order, adjust or clear the selection, and start
 a selective clean. Consumables, whole-home start, pause, dock, and find-robot are
-also available. Completed runs are kept in a local cleaning history. Its
-responsive layout supports phones and desktop screens. It uses a separate local
-login and does not need the official app's session credentials.
+also available. The map refreshes automatically and the cleaning trail is
+animated as new positions arrive. Completed runs are kept in a local cleaning
+history, including existing runs imported when the official app retrieves its
+history through the cloud relay. Its responsive layout supports phones and
+desktop screens. It uses a separate local login and does not need the official
+app's session credentials.
 
 ## Official app login
 

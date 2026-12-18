@@ -519,6 +519,62 @@ def update_cleaning_history(status):
     STATE["history_updated_at"] = int(time.time() * 1000)
 
 
+def import_cloud_history(payload):
+    data = payload.get("data") if isinstance(payload, dict) else None
+    records = data.get("list") if isinstance(data, dict) else None
+    if not isinstance(records, list):
+        return 0
+    history = STATE.setdefault("history", [])
+    known_ids = {record.get("id") for record in history if isinstance(record, dict)}
+    imported = 0
+    for record in records:
+        if not isinstance(record, dict):
+            continue
+        clean_id = record.get("cleanId")
+        started = record.get("startTime")
+        duration = record.get("cleanTime")
+        if (not clean_id
+                or any(not isinstance(value, (int, float)) or isinstance(value, bool)
+                       or not math.isfinite(value) for value in (started, duration))
+                or started < 0 or duration < 0):
+            continue
+        started_at = int(started * 1000)
+        record_id = f"{clean_id}:{started_at}"
+        if record_id in known_ids:
+            continue
+        history.append({
+            "id": record_id,
+            "startedAt": started_at,
+            "endedAt": int((started + duration) * 1000),
+            "cleanArea": record.get("cleanArea", 0),
+            "cleanTime": duration,
+            "mode": record.get("subMode") or record.get("mode"),
+            "track": [],
+        })
+        known_ids.add(record_id)
+        imported += 1
+    if imported:
+        history.sort(key=lambda record: record.get("startedAt", 0))
+        del history[:-100]
+        STATE["history_updated_at"] = int(time.time() * 1000)
+        save_state()
+        pwa_publish()
+        log(f"   -> imported {imported} cloud history run(s)")
+    return imported
+
+
+def load_cloud_history():
+    path = os.path.join(DATA_DIR, "cloud_history.json")
+    try:
+        with open(path) as f:
+            import_cloud_history(json.load(f))
+        os.remove(path)
+    except FileNotFoundError:
+        pass
+    except (OSError, ValueError, AttributeError) as error:
+        log(f"cloud history import failed: {error!r}")
+
+
 def update_track(status):
     position = status.get("pos")
     clean_id = status.get("cleanId")
@@ -1144,6 +1200,11 @@ def relay_http(method, path, headers, body, peer):
             except Exception:
                 pass
         ts.close()
+        if path.startswith("/clean/record/getList"):
+            try:
+                import_cloud_history(json.loads(rbody))
+            except (ValueError, AttributeError) as error:
+                log(f"   cloud history import failed: {error!r}")
         if path.startswith("/common/user/login"):
             try:
                 login_data = json.loads(rbody).get("data", {})
@@ -1678,6 +1739,7 @@ def main():
     if not FAKE_IP:
         FAKE_IP = lan_ip()
     load_state()
+    load_cloud_history()
     log(f"=== fakecloud v3.0 up  http=:{HTTP_PORT} tls=:{TLS_PORT} fake_ip={FAKE_IP} "
         f"aes={'pycryptodome' if HAVE_AES else 'builtin'} cert={CERT}")
     ctxs = make_ssl_ctxs() if TLS_PORT > 0 else None

@@ -184,9 +184,7 @@ async function loadMap() {
   if (mapLoading) return;
   mapLoading = true;
   mapRequested = true;
-  const refreshButton = document.querySelector("#map-refresh");
   const note = document.querySelector("#map-note");
-  refreshButton.disabled = true;
   note.textContent = loadedMapAt ? "Checking for a newer map…" : "Requesting map…";
   try {
     const documentData = await api("api/map");
@@ -208,7 +206,6 @@ async function loadMap() {
     }
   } finally {
     mapLoading = false;
-    refreshButton.disabled = false;
   }
 }
 
@@ -316,7 +313,6 @@ function connectEvents() {
   });
 }
 
-document.querySelector("#map-refresh").addEventListener("click", loadMap);
 document.querySelector("#room-select-toggle").addEventListener("click", () => {
   roomSelectionMode = !roomSelectionMode;
   updateRoomControls();

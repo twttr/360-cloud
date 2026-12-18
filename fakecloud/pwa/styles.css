@@ -349,20 +349,6 @@ p {
   font-size: 11px;
 }
 
-.map-refresh {
-  padding: 5px 0 5px 10px;
-  border: 0;
-  color: var(--green);
-  background: transparent;
-  font-size: 12px;
-  font-weight: 700;
-  cursor: pointer;
-}
-
-.map-refresh:disabled {
-  opacity: 0.5;
-}
-
 .map-card {
   position: relative;
   overflow: hidden;

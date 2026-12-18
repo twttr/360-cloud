@@ -281,8 +281,50 @@ class VacuumMap {
     context.restore();
   }
 
+  startTrackAnimation(fromSegment = 0) {
+    if (this.trackAnimation?.frame) cancelAnimationFrame(this.trackAnimation.frame);
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      this.trackAnimation = null;
+      this.draw(this.status);
+      return;
+    }
+    const segments = this.track.length - 1;
+    this.trackAnimation = {
+      fromSegment,
+      startedAt: performance.now(),
+      duration: Math.min(1600, 300 + (segments - fromSegment) * 40)
+    };
+    const step = () => {
+      if (!this.trackAnimation) return;
+      this.draw(this.status);
+      if (this.trackAnimation) {
+        this.trackAnimation.frame = requestAnimationFrame(step);
+      }
+    };
+    step();
+  }
+
   drawTrack() {
     if (!Array.isArray(this.track) || this.track.length < 2) return;
+    let visibleSegments = this.track.length - 1;
+    if (this.trackAnimation) {
+      const animation = this.trackAnimation;
+      const progress = Math.min(1, (performance.now() - animation.startedAt) / animation.duration);
+      const eased = 1 - Math.pow(1 - progress, 3);
+      visibleSegments = animation.fromSegment + (visibleSegments - animation.fromSegment) * eased;
+      if (progress === 1) this.trackAnimation = null;
+    }
+    const completeSegments = Math.floor(visibleSegments);
+    const points = this.track.slice(0, completeSegments + 1).map(position => this.point(position));
+    if (completeSegments < this.track.length - 1) {
+      const from = this.track[completeSegments];
+      const to = this.track[completeSegments + 1];
+      const fraction = visibleSegments - completeSegments;
+      points.push(this.point([
+        from[0] + (to[0] - from[0]) * fraction,
+        from[1] + (to[1] - from[1]) * fraction
+      ]));
+    }
     const context = this.context;
     const ratio = window.devicePixelRatio || 1;
     context.save();
@@ -291,8 +333,7 @@ class VacuumMap {
     context.lineCap = "round";
     context.lineJoin = "round";
     context.beginPath();
-    this.track.forEach((position, index) => {
-      const point = this.point(position);
+    points.forEach((point, index) => {
       if (!point) return;
       if (index === 0) context.moveTo(point.x, point.y);
       else context.lineTo(point.x, point.y);
@@ -342,9 +383,21 @@ class VacuumMap {
   }
 
   updateStatus(status, track) {
+    const previousTrack = this.track;
     this.status = status || {};
     if (Array.isArray(track)) this.track = track;
-    this.draw(this.status);
+    const previousLast = previousTrack.at(-1);
+    const currentLast = this.track.at(-1);
+    const unchanged = previousTrack.length === this.track.length
+      && previousLast?.[0] === currentLast?.[0] && previousLast?.[1] === currentLast?.[1];
+    if (!unchanged && this.track.length > 1) {
+      const appended = previousTrack.length > 1 && this.track.length === previousTrack.length + 1
+        && previousLast?.[0] === this.track.at(-2)?.[0]
+        && previousLast?.[1] === this.track.at(-2)?.[1];
+      this.startTrackAnimation(appended ? previousTrack.length - 1 : 0);
+    } else if (!this.trackAnimation) {
+      this.draw(this.status);
+    }
   }
 
   bindGestures() {

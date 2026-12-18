@@ -99,9 +99,13 @@ live status, battery, cleaning metrics, and an interactive map with room names,
 the robot's live position, and its cleaning trail. Rooms can be selected in
 cleaning order for a selective clean. Consumables, whole-home start, pause, dock,
 find-robot, and a local history of the last 100 completed runs are also included.
-The responsive layout supports phone and
-desktop screens; the map always fits the available space and can be panned. On
-iOS, use **Share → Add to Home Screen** to install it.
+Map updates arrive automatically and new trail segments are drawn with a short
+animation. To import existing runs, temporarily add `/clean/record/getList` to
+`relay_paths` in `data/config.json`, then open Cleaning history in the official
+app. Successful responses are merged into local history by cleaning ID. The
+responsive layout supports phone and desktop screens; the map always fits the
+available space and can be panned. On iOS, use **Share → Add to Home Screen** to
+install it.
 
 Set `PWA_TOKEN` before using it. The token is exchanged for an HTTP-only,
 Secure, same-site cookie. Static app files are public; status, events, and
