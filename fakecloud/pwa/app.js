@@ -16,6 +16,9 @@ let commandPending = false;
 let loadedMapAt;
 let mapRequested = false;
 let mapLoading = false;
+let historyRequested = false;
+let historyLoading = false;
+let loadedHistoryAt;
 
 async function api(path, options = {}) {
   const response = await fetch(path, {
@@ -209,6 +212,49 @@ async function loadMap() {
   }
 }
 
+async function loadHistory() {
+  if (historyLoading) return;
+  historyLoading = true;
+  historyRequested = true;
+  try {
+    const { history } = await api("api/history");
+    loadedHistoryAt = latestSnapshot?.historyUpdatedAt || 0;
+    document.querySelector("#history-count").textContent = history.length
+      ? `${history.length} recorded run${history.length === 1 ? "" : "s"}` : "";
+    const list = document.querySelector("#history-list");
+    list.replaceChildren();
+    document.querySelector("#history-empty").hidden = history.length > 0;
+    const formatter = new Intl.DateTimeFormat(undefined, {
+      dateStyle: "medium", timeStyle: "short"
+    });
+    history.forEach(record => {
+      const item = document.createElement("article");
+      item.className = "history-item";
+      const details = document.createElement("div");
+      const date = document.createElement("time");
+      date.dateTime = new Date(record.startedAt).toISOString();
+      date.textContent = formatter.format(new Date(record.startedAt));
+      const mode = document.createElement("span");
+      mode.textContent = record.mode === "smart" ? "Smart cleaning" : "Cleaning completed";
+      details.append(date, mode);
+      const metrics = document.createElement("div");
+      metrics.className = "history-metrics";
+      const cleanedArea = document.createElement("strong");
+      cleanedArea.textContent = area(record.cleanArea);
+      const cleanedTime = document.createElement("span");
+      cleanedTime.textContent = duration(record.cleanTime, true);
+      metrics.append(cleanedArea, cleanedTime);
+      item.append(details, metrics);
+      list.append(item);
+    });
+  } catch (error) {
+    historyRequested = false;
+    if (error.status === 401) showLogin("Your session has expired. Enter the access token again.");
+  } finally {
+    historyLoading = false;
+  }
+}
+
 function render(snapshot) {
   latestSnapshot = snapshot;
   const status = snapshot.status || {};
@@ -229,6 +275,9 @@ function render(snapshot) {
   vacuumMap.updateStatus(status, snapshot.track);
   if (!mapRequested || (snapshot.mapUpdatedAt && snapshot.mapUpdatedAt !== loadedMapAt)) {
     loadMap();
+  }
+  if (!historyRequested || (snapshot.historyUpdatedAt && snapshot.historyUpdatedAt !== loadedHistoryAt)) {
+    loadHistory();
   }
   commandButtons.forEach(button => {
     button.disabled = !online || commandPending;

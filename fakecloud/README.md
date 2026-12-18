@@ -98,7 +98,8 @@ Open `https://<nas>.<tailnet>.ts.net/pwa/` through Tailscale. The PWA provides
 live status, battery, cleaning metrics, and an interactive map with room names,
 the robot's live position, and its cleaning trail. Rooms can be selected in
 cleaning order for a selective clean. Consumables, whole-home start, pause, dock,
-and find-robot are also included. The responsive layout supports phone and
+find-robot, and a local history of the last 100 completed runs are also included.
+The responsive layout supports phone and
 desktop screens; the map always fits the available space and can be panned. On
 iOS, use **Share → Add to Home Screen** to install it.
 
@@ -106,7 +107,8 @@ Set `PWA_TOKEN` before using it. The token is exchanged for an HTTP-only,
 Secure, same-site cookie. Static app files are public; status, events, and
 commands require authentication. The browser API is under `/pwa/api/`:
 
-- `GET /status`: current status and consumables
+- `GET /status`: current status, cleaning trail, and consumables
+- `GET /history`: up to 50 most recent completed cleaning runs
 - `POST /command` with `{"action":"start|pause|dock|find"}`: whitelisted
   robot commands
 - `POST /clean-rooms` with `{"roomIds":[2,0,1]}`: clean valid rooms in the

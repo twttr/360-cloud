@@ -720,6 +720,60 @@ p {
   font-variant-numeric: tabular-nums;
 }
 
+.history-list {
+  display: grid;
+  gap: 10px;
+}
+
+.history-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  padding: 18px 20px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: var(--surface);
+}
+
+.history-item time,
+.history-item div > span {
+  display: block;
+}
+
+.history-item time {
+  margin-bottom: 5px;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.history-item div > span {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.history-metrics {
+  flex-shrink: 0;
+  text-align: right;
+}
+
+.history-metrics strong {
+  display: block;
+  margin-bottom: 5px;
+  color: var(--green);
+  font-size: 18px;
+}
+
+.history-empty {
+  margin: 0;
+  padding: 25px;
+  border: 1px dashed #cfd8d0;
+  border-radius: 18px;
+  color: var(--muted);
+  font-size: 12px;
+  text-align: center;
+}
+
 .local-note {
   margin: 22px auto 0;
   color: var(--muted);
@@ -850,6 +904,7 @@ p {
       "controls map"
       "consumables map"
       "lifetime map"
+      "history history"
       "note note";
     gap: 28px 36px;
     width: min(100% - 64px, 1280px);
@@ -881,6 +936,14 @@ p {
 
   .lifetime-card {
     grid-area: lifetime;
+  }
+
+  .history-section {
+    grid-area: history;
+  }
+
+  .history-list {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .local-note {

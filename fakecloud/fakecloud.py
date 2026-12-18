@@ -486,6 +486,39 @@ PWA_STATIC = {
 }
 
 
+def update_cleaning_history(status):
+    previous = STATE.get("last_status") or {}
+    duration = previous.get("cleanTime")
+    if not previous.get("cleanId") or not isinstance(duration, (int, float)) or duration <= 0:
+        return
+    current_time = status.get("cleanTime")
+    finished = status.get("cleanId") != previous.get("cleanId")
+    if isinstance(current_time, (int, float)) and current_time < duration:
+        finished = True
+    if not finished:
+        return
+    ended_at = (status.get("timeStamp", 0) * 1000
+                if isinstance(status.get("timeStamp"), (int, float))
+                else int(time.time() * 1000))
+    track = STATE.get("track") or {}
+    started_at = track.get("startedAt") or int(ended_at - duration * 1000)
+    record_id = f"{previous['cleanId']}:{started_at}"
+    history = STATE.setdefault("history", [])
+    if any(record.get("id") == record_id for record in history):
+        return
+    history.append({
+        "id": record_id,
+        "startedAt": started_at,
+        "endedAt": ended_at,
+        "cleanArea": previous.get("cleanArea", 0),
+        "cleanTime": duration,
+        "mode": previous.get("lastSubMode") or previous.get("subMode"),
+        "track": track.get("points", []),
+    })
+    del history[:-100]
+    STATE["history_updated_at"] = int(time.time() * 1000)
+
+
 def update_track(status):
     position = status.get("pos")
     clean_id = status.get("cleanId")
@@ -502,7 +535,12 @@ def update_track(status):
                  and isinstance(previous_time, (int, float))
                  and clean_time < previous_time)
     if track.get("cleanId") != clean_id or restarted:
-        track = {"cleanId": clean_id, "points": []}
+        started_at = int(time.time() * 1000)
+        if isinstance(status.get("timeStamp"), (int, float)):
+            started_at = int(status["timeStamp"] * 1000)
+        if isinstance(clean_time, (int, float)):
+            started_at -= int(clean_time * 1000)
+        track = {"cleanId": clean_id, "points": [], "startedAt": started_at}
     points = track.setdefault("points", [])
     if not points or points[-1] != point:
         points.append(point)
@@ -523,6 +561,7 @@ def pwa_snapshot():
         "consumables": STATE.get("material_status") or {},
         "updatedAt": STATE.get("last_status_at"),
         "mapUpdatedAt": STATE.get("map_updated_at"),
+        "historyUpdatedAt": STATE.get("history_updated_at"),
         "serverTime": int(time.time() * 1000),
     }
 
@@ -680,6 +719,10 @@ def pwa_handle_http(conn, method, path, headers, body, peer):
             if not STATE.get("material_status") and ROBOT_PUSH.get("conn"):
                 send_robot_command("21015", {}, usid="pwa")
             return json_response(200, pwa_snapshot())
+        if clean_path == "/pwa/api/history" and method in ("GET", "HEAD"):
+            history = [{key: value for key, value in record.items() if key != "track"}
+                       for record in reversed(STATE.get("history", [])[-50:])]
+            return json_response(200, {"history": history})
         if clean_path == "/pwa/api/command" and method == "POST":
             try:
                 action = json.loads(body or b"{}").get("action")
@@ -906,6 +949,7 @@ def fake_response(method, path, headers, body, c, local_ip=""):
             if it == 20001:
                 status = evt.get("data")
                 if isinstance(status, dict):
+                    update_cleaning_history(status)
                     update_track(status)
                 STATE["last_status"] = status
                 STATE["last_status_at"] = int(time.time() * 1000)
