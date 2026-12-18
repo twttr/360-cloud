@@ -119,10 +119,11 @@ command `30000` (`21003` + `21023`). Recurring
 schedules support whole-home, room, zone, and spot cleaning through dedicated map
 pickers and 24-hour time controls; they run in `SCHEDULE_TIMEZONE`, persist across
 restarts, and report their last result in the PWA. Manual remote control supports
-press-and-hold forward, left, and right movement through cloud-relayed command
-`21037`, with release-to-stop, keyboard arrows, and a server-side watchdog. Starting
-remote mode stops charging when necessary, and remote position replies update the
-live map. On iOS,
+press-and-hold forward, left, and right movement using the robot's local UDP
+`21020` protocol, with release-to-stop, keyboard arrows, and a server-side watchdog.
+It falls back to cloud-relayed `21037` commands when UDP replies are unavailable.
+Starting remote mode stops charging when necessary, and UDP position replies update
+the live map. On iOS,
 use **Share → Add to Home Screen** to install it.
 
 Set `PWA_TOKEN` before using it. The token is exchanged for an HTTP-only,
@@ -139,11 +140,12 @@ commands require authentication. The browser API is under `/pwa/api/`:
 - `POST /settings` with `{"setting":"volume|led|carpetBoost|softAlongWall","value":0}`:
   device settings through command `21024`; volume accepts integers 0–10 and the
   other settings accept `0` or `1`
-- `POST /remote`: `start` issues command `21026`, stops charging if needed, and
-  returns a session ID;
-  `move` accepts `forward`, `left`, or `right` through `21037`; `release` sends
-  zero speed; and `stop` exits remote mode. Movement requires periodic requests
-  and is stopped when the heartbeat is stale for 1.5 seconds
+- `POST /remote`: `start` issues command `21026`, stops charging if needed, opens
+  the returned local UDP endpoint, and returns a session ID;
+  `move` accepts `forward`, `left`, or `right` through UDP `21020`; `release` sends
+  zero speed; and `stop` exits remote mode with three UDP close packets. Movement
+  requires periodic requests and is stopped when the heartbeat is stale for 1.5
+  seconds. The NAS must be able to reach the robot's LAN address over UDP
 - `POST /clean-rooms` with `{"roomIds":[2,0,1]}`: clean valid rooms in the
   supplied order. Command `26100` starts cleaning; the robot retrieves the
   selected room configuration from `/clean/record/getAreaSetting`
