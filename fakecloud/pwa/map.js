@@ -90,7 +90,7 @@ class VacuumMap {
       if (cell === 127) return;
       const x = index % this.width;
       const y = Math.floor(index / this.width);
-      const offset = ((this.height - 1 - y) * this.width + x) * 4;
+      const offset = (y * this.width + this.width - 1 - x) * 4;
       if (cell === 0) {
         wallPixels.data[offset] = 132;
         wallPixels.data[offset + 1] = 147;
@@ -109,23 +109,28 @@ class VacuumMap {
       bottom = Math.max(bottom, y);
     });
     context.putImageData(pixels, 0, 0);
-    this.drawRooms(context, palette);
+    const rooms = this.drawRooms(palette, pixels);
+    if (rooms) context.drawImage(rooms, 0, 0);
     wallContext.putImageData(wallPixels, 0, 0);
     context.drawImage(wallCanvas, 0, 0);
     if (right < left) throw new Error("The map is empty");
     const padding = 3;
     this.bounds = {
-      left: Math.max(0, left - padding),
+      left: Math.max(0, this.width - 1 - right - padding),
       top: Math.max(0, top - padding),
-      right: Math.min(this.width - 1, right + padding),
+      right: Math.min(this.width - 1, this.width - 1 - left + padding),
       bottom: Math.min(this.height - 1, bottom + padding)
     };
     return image;
   }
 
-  drawRooms(context, palette) {
+  drawRooms(palette, floorPixels) {
     const rooms = this.document.smartArea?.value;
-    if (!Array.isArray(rooms)) return;
+    if (!Array.isArray(rooms)) return null;
+    const canvas = document.createElement("canvas");
+    canvas.width = this.width;
+    canvas.height = this.height;
+    const context = canvas.getContext("2d");
     rooms.forEach(room => {
       const vertices = room.vertexs || room.vertices;
       if (!Array.isArray(vertices) || vertices.length < 3) return;
@@ -133,14 +138,21 @@ class VacuumMap {
       context.fillStyle = `rgb(${color.join(",")})`;
       context.beginPath();
       vertices.forEach((vertex, index) => {
-        const x = (Number(vertex[0]) / 1000 - this.xMin) / this.resolution;
-        const y = this.height - 1 - (Number(vertex[1]) / 1000 - this.yMin) / this.resolution;
+        const x = this.width - 1 - (Number(vertex[0]) / 1000 - this.xMin) / this.resolution;
+        const y = (Number(vertex[1]) / 1000 - this.yMin) / this.resolution;
         if (index === 0) context.moveTo(x, y);
         else context.lineTo(x, y);
       });
       context.closePath();
       context.fill();
     });
+    const floor = document.createElement("canvas");
+    floor.width = this.width;
+    floor.height = this.height;
+    floor.getContext("2d").putImageData(floorPixels, 0, 0);
+    context.globalCompositeOperation = "destination-in";
+    context.drawImage(floor, 0, 0);
+    return canvas;
   }
 
   resize() {
@@ -171,8 +183,8 @@ class VacuumMap {
     const y = Number(position[1]);
     if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
     return {
-      x: (x / 1000 - this.xMin) / this.resolution * this.scale + this.offsetX,
-      y: (this.height - (y / 1000 - this.yMin) / this.resolution) * this.scale + this.offsetY
+      x: (this.width - (x / 1000 - this.xMin) / this.resolution) * this.scale + this.offsetX,
+      y: (y / 1000 - this.yMin) / this.resolution * this.scale + this.offsetY
     };
   }
 
@@ -212,7 +224,7 @@ class VacuumMap {
     const charger = this.point(this.document.chargeHandlePos);
     this.drawMarker(charger, "#64736a");
     const robot = this.point(status.pos);
-    this.drawMarker(robot, "#276749", Number(status.phi) / 1000);
+    this.drawMarker(robot, "#276749", Number(status.phi) / 1000 - Math.PI);
   }
 
   zoom(factor, x = this.canvas.width / 2, y = this.canvas.height / 2) {
