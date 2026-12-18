@@ -572,15 +572,17 @@ class VacuumMap {
     const release = event => {
       const wasTap = event.type === "pointerup" && !this.moved && this.pointers.size === 1;
       this.pointers.delete(event.pointerId);
-      if (event.type === "pointerup" && ["zone", "forbid", "line"].includes(this.targetMode) && this.draftZone) {
+      if (wasTap && this.onRoomTap) {
+        this.draftZone = null;
+        const room = this.roomAt(event.clientX, event.clientY);
+        this.onRoomTap(room?.id, this.worldPoint(canvasPoint(event)));
+        this.draw(this.status);
+      } else if (event.type === "pointerup" && ["zone", "forbid", "line"].includes(this.targetMode) && this.draftZone) {
         const start = this.worldPoint(this.draftZone[0]);
         const end = this.worldPoint(this.draftZone[1]);
         this.draftZone = null;
         if (start && end && this.onZoneDraw) this.onZoneDraw([...start, ...end]);
         this.draw(this.status);
-      } else if (wasTap && this.onRoomTap) {
-        const room = this.roomAt(event.clientX, event.clientY);
-        this.onRoomTap(room?.id, this.worldPoint(canvasPoint(event)));
       } else if (event.type === "pointercancel") {
         this.draftZone = null;
         this.draw(this.status);
