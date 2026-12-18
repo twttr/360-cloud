@@ -36,6 +36,8 @@ Copy `.env.example` to `.env` and set:
 - `APP_QID`: numeric 360 account ID
 - `PWA_TOKEN`: private access token for the PWA; generate it with
   `openssl rand -hex 32`
+- `SCHEDULE_TIMEZONE`: IANA timezone for recurring cleaning schedules
+  (default `Europe/Berlin`)
 
 Copy `config.example.json` to `data/config.json`. The configuration is re-read
 on new connections. Important settings include:
@@ -107,8 +109,12 @@ existing runs, temporarily add `/clean/record/getList` to `relay_paths` in
 responses are merged into local history by cleaning ID. This also stores the
 app session cookie locally so the PWA can download older recordings on demand.
 The responsive layout supports phone and desktop screens; the map always fits
-the available space and can be panned. On iOS, use **Share → Add to Home Screen**
-to install it.
+the available space and can be panned. Choose **Rooms**, **Draw zone**, or **Spot**
+for targeted cleaning with one or two passes. Drag to define a custom zone, or tap
+to place a 1.5 × 1.5 m spot. Recurring schedules support whole-home cleaning and
+the current room/zone selection; they run in `SCHEDULE_TIMEZONE`, persist across
+restarts, and report their last result in the PWA. On iOS, use **Share → Add to
+Home Screen** to install it.
 
 Set `PWA_TOKEN` before using it. The token is exchanged for an HTTP-only,
 Secure, same-site cookie. Static app files are public; status, events, and
@@ -124,6 +130,10 @@ commands require authentication. The browser API is under `/pwa/api/`:
 - `POST /clean-rooms` with `{"roomIds":[2,0,1]}`: clean valid rooms in the
   supplied order. Command `26100` starts cleaning; the robot retrieves the
   selected room configuration from `/clean/record/getAreaSetting`
+- `POST /clean-zones` with `{"zones":[[x1,y1,x2,y2]],"repeats":1}`: clean
+  rectangular zones using composite command `30000` (`21023` + `21005`)
+- `GET/POST /schedules`, `PUT/DELETE /schedule?id=<id>`: manage recurring local
+  whole-home, room, and zone cleaning schedules
 - `GET /events`: Server-Sent Events carrying live status snapshots
 - `GET /map`: latest compressed map and room metadata
 - `POST /session` and `DELETE /session`: log in and out

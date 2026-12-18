@@ -12,7 +12,7 @@ For a complete from-scratch walkthrough, follow [TUTORIAL.md](TUTORIAL.md).
 - Cleaning, pause, docking, settings, and reboot commands
 - Live status, cleaning maps, consumables, and command responses
 - Official iOS app device control, battery percentage, and live map
-- Installable local PWA with live status, labeled room maps, selective room cleaning, consumables, and controls
+- Installable local PWA with live status, labeled maps, room/zone/spot cleaning, recurring schedules, consumables, and controls
 - Remote app access through Tailscale
 - Firmware-update blocking and optional relay to the real 360 cloud
 
@@ -88,7 +88,9 @@ rooms** to tap rooms in cleaning order, adjust or clear the selection, and start
 a selective clean. Consumables, whole-home start, pause, dock, and find-robot are
 also available, along with quiet, auto, strong, and max suction controls. The
 map refreshes automatically and the cleaning trail is animated as new positions
-arrive. Completed runs are kept in a local cleaning history; select a run to open
+arrive. Draw custom zones or tap to place a cleaning spot, with one or two passes.
+Recurring schedules support whole-home, selected-room, and zone/spot cleaning.
+Completed runs are kept in a local cleaning history; select a run to open
 its map and replay its trail. Existing runs are imported when the official app
 retrieves its history through the cloud relay, and their recordings can then be
 downloaded on demand. The responsive layout supports phones and desktop screens.

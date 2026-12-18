@@ -32,7 +32,8 @@ body {
 }
 
 button,
-input {
+input,
+select {
   font: inherit;
 }
 
@@ -413,9 +414,15 @@ p {
   margin-top: 15px;
 }
 
-.room-select-toggle {
-  width: 100%;
-  padding: 13px;
+.cleaning-mode-options {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+.cleaning-mode-options button {
+  min-height: 44px;
+  padding: 11px 8px;
   border: 1px solid var(--line);
   border-radius: 14px;
   color: var(--green);
@@ -425,7 +432,7 @@ p {
   cursor: pointer;
 }
 
-.room-select-toggle[aria-pressed="true"] {
+.cleaning-mode-options button[aria-pressed="true"] {
   border-color: #b7d1bf;
   background: var(--green-soft);
 }
@@ -508,6 +515,32 @@ p {
 #room-clean:disabled {
   opacity: 0.45;
   cursor: not-allowed;
+}
+
+.zone-instructions {
+  margin: 16px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.passes-control {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-top: 16px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.passes-control select {
+  min-width: 105px;
+  padding: 9px 11px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  color: var(--ink);
+  background: #fafbfa;
 }
 
 .controls-grid {
@@ -758,6 +791,163 @@ p {
 .lifetime-card strong {
   font-size: 20px;
   font-variant-numeric: tabular-nums;
+}
+
+.schedule-form {
+  padding: 20px;
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  background: var(--surface);
+}
+
+.schedule-form label > span {
+  display: block;
+  margin-bottom: 7px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.schedule-form input[type="text"],
+.schedule-form input[type="time"],
+.schedule-form select {
+  width: 100%;
+  min-height: 42px;
+  padding: 9px 11px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  color: var(--ink);
+  background: #fafbfa;
+}
+
+.schedule-form-row {
+  display: grid;
+  grid-template-columns: 1fr 1.4fr 0.8fr;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.schedule-days {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 6px;
+  margin: 17px 0 0;
+  padding: 0;
+  border: 0;
+}
+
+.schedule-days legend {
+  margin-bottom: 9px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.schedule-days label {
+  cursor: pointer;
+}
+
+.schedule-days input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+}
+
+.schedule-days label span {
+  display: grid;
+  min-height: 38px;
+  margin: 0;
+  place-items: center;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  color: var(--muted);
+  background: #fafbfa;
+  font-weight: 700;
+}
+
+.schedule-days input:checked + span {
+  border-color: var(--green);
+  color: var(--green);
+  background: var(--green-soft);
+}
+
+.schedule-days input:focus-visible + span {
+  outline: 3px solid #7db790;
+  outline-offset: 2px;
+}
+
+.schedule-form .form-error {
+  margin-bottom: 0;
+}
+
+.schedule-list {
+  display: grid;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.schedule-item {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 17px 20px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: var(--surface);
+}
+
+.schedule-item h3 {
+  margin: 0 0 6px;
+  font-size: 15px;
+}
+
+.schedule-item p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.6;
+}
+
+.schedule-item .schedule-result {
+  margin-top: 4px;
+}
+
+.schedule-item-actions {
+  display: flex;
+  flex-shrink: 0;
+  gap: 8px;
+  align-items: center;
+}
+
+.schedule-toggle {
+  min-width: 58px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  color: var(--green);
+  background: var(--green-soft);
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.schedule-toggle[aria-pressed="false"] {
+  color: var(--muted);
+  background: #f0f2ef;
+}
+
+.schedule-delete {
+  padding: 8px;
+  border: 0;
+  color: var(--danger);
+  background: transparent;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.schedule-item-actions button:disabled {
+  opacity: 0.45;
+  cursor: wait;
 }
 
 .history-list {
@@ -1026,6 +1216,7 @@ p {
       "controls map"
       "consumables map"
       "lifetime map"
+      "schedules schedules"
       "history history"
       "note note";
     gap: 28px 36px;
@@ -1060,6 +1251,10 @@ p {
     grid-area: lifetime;
   }
 
+  .schedules-section {
+    grid-area: schedules;
+  }
+
   .history-section {
     grid-area: history;
   }
@@ -1083,6 +1278,24 @@ p {
 
   .control-button {
     min-height: 105px;
+  }
+}
+
+@media (max-width: 520px) {
+  .schedule-form-row {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .schedule-form-row label:first-child {
+    grid-column: 1 / -1;
+  }
+
+  .schedule-days {
+    gap: 4px;
+  }
+
+  .schedule-days label span {
+    font-size: 10px;
   }
 }
 

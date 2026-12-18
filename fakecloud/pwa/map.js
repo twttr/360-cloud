@@ -1,5 +1,5 @@
 class VacuumMap {
-  constructor(canvas, onRoomTap) {
+  constructor(canvas, onRoomTap, onZoneDraw) {
     this.canvas = canvas;
     this.context = canvas.getContext("2d");
     this.scale = 1;
@@ -8,8 +8,11 @@ class VacuumMap {
     this.pointers = new Map();
     this.selectedRooms = [];
     this.selectionMode = false;
+    this.targetMode = null;
+    this.zone = null;
     this.track = [];
     this.onRoomTap = onRoomTap;
+    this.onZoneDraw = onZoneDraw;
     this.bindGestures();
   }
 
@@ -59,6 +62,18 @@ class VacuumMap {
 
   getRooms() {
     return this.rooms.map(({ id, name }) => ({ id, name }));
+  }
+
+  setCleaningTarget(mode, zone) {
+    this.targetMode = mode;
+    this.zone = zone;
+    this.canvas.style.cursor = mode === "zone" ? "crosshair" : "grab";
+    this.canvas.setAttribute("aria-label", mode === "zone"
+      ? "Vacuum map. Drag to draw a rectangular cleaning zone."
+      : mode === "spot"
+        ? "Vacuum map. Tap a location to place a cleaning spot."
+        : "Vacuum map with room names, cleaning trail, and live robot position. Drag to pan.");
+    this.draw(this.status);
   }
 
   setRoomSelection(roomIds, selectionMode) {
@@ -255,6 +270,15 @@ class VacuumMap {
     };
   }
 
+  worldPoint(point) {
+    if (!point || !this.image) return null;
+    return [
+      Math.round(((this.width - (point.x - this.offsetX) / this.scale) * this.resolution
+        + this.xMin) * 1000),
+      Math.round(((point.y - this.offsetY) / this.scale * this.resolution + this.yMin) * 1000)
+    ];
+  }
+
   drawMarker(point, color, angle) {
     if (!point) return;
     const context = this.context;
@@ -344,6 +368,29 @@ class VacuumMap {
     context.restore();
   }
 
+  drawZone() {
+    let zone = this.zone;
+    if (this.draftZone) {
+      const start = this.worldPoint(this.draftZone[0]);
+      const end = this.worldPoint(this.draftZone[1]);
+      zone = start && end ? [...start, ...end] : null;
+    }
+    if (!zone || zone.some(point => !point)) return;
+    const first = this.point(zone.slice(0, 2));
+    const second = this.point(zone.slice(2, 4));
+    if (!first || !second) return;
+    const ratio = window.devicePixelRatio || 1;
+    const context = this.context;
+    context.save();
+    context.fillStyle = "rgba(39, 103, 73, 0.2)";
+    context.strokeStyle = "#276749";
+    context.lineWidth = Math.max(2, ratio * 2);
+    context.setLineDash([8 * ratio, 5 * ratio]);
+    context.fillRect(first.x, first.y, second.x - first.x, second.y - first.y);
+    context.strokeRect(first.x, first.y, second.x - first.x, second.y - first.y);
+    context.restore();
+  }
+
   drawRoomLabels() {
     const context = this.context;
     const ratio = window.devicePixelRatio || 1;
@@ -377,6 +424,7 @@ class VacuumMap {
     context.drawImage(this.image, this.offsetX, this.offsetY,
       this.width * this.scale, this.height * this.scale);
     this.drawTrack();
+    this.drawZone();
     this.drawRoomLabels();
     const charger = this.point(this.document.chargeHandlePos);
     this.drawMarker(charger, "#64736a");
@@ -403,12 +451,22 @@ class VacuumMap {
   }
 
   bindGestures() {
+    const canvasPoint = event => {
+      const bounds = this.canvas.getBoundingClientRect();
+      const ratio = window.devicePixelRatio || 1;
+      return {
+        x: (event.clientX - bounds.left) * ratio,
+        y: (event.clientY - bounds.top) * ratio
+      };
+    };
     this.canvas.addEventListener("pointerdown", event => {
       this.canvas.setPointerCapture(event.pointerId);
+      const point = canvasPoint(event);
       this.pointers.set(event.pointerId, {
         x: event.clientX, y: event.clientY, startX: event.clientX, startY: event.clientY
       });
       this.moved = this.pointers.size > 1;
+      if (this.targetMode === "zone") this.draftZone = [point, point];
     });
     this.canvas.addEventListener("pointermove", event => {
       if (!this.pointers.has(event.pointerId)) return;
@@ -418,17 +476,30 @@ class VacuumMap {
       }
       this.pointers.set(event.pointerId, { ...previous, x: event.clientX, y: event.clientY });
       if (this.pointers.size !== 1) return;
-      const ratio = window.devicePixelRatio || 1;
-      this.offsetX += (event.clientX - previous.x) * ratio;
-      this.offsetY += (event.clientY - previous.y) * ratio;
+      if (this.targetMode === "zone") {
+        this.draftZone = [this.draftZone[0], canvasPoint(event)];
+      } else {
+        const ratio = window.devicePixelRatio || 1;
+        this.offsetX += (event.clientX - previous.x) * ratio;
+        this.offsetY += (event.clientY - previous.y) * ratio;
+      }
       this.draw(this.status);
     });
     const release = event => {
       const wasTap = event.type === "pointerup" && !this.moved && this.pointers.size === 1;
       this.pointers.delete(event.pointerId);
-      if (wasTap) {
+      if (event.type === "pointerup" && this.targetMode === "zone" && this.draftZone) {
+        const start = this.worldPoint(this.draftZone[0]);
+        const end = this.worldPoint(this.draftZone[1]);
+        this.draftZone = null;
+        if (start && end && this.onZoneDraw) this.onZoneDraw([...start, ...end]);
+        this.draw(this.status);
+      } else if (wasTap && this.onRoomTap) {
         const room = this.roomAt(event.clientX, event.clientY);
-        if (room && this.onRoomTap) this.onRoomTap(room.id);
+        this.onRoomTap(room?.id, this.worldPoint(canvasPoint(event)));
+      } else if (event.type === "pointercancel") {
+        this.draftZone = null;
+        this.draw(this.status);
       }
     };
     this.canvas.addEventListener("pointerup", release);

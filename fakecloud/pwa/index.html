@@ -95,16 +95,28 @@
         </div>
         <p id="map-note" class="map-note" aria-live="polite"></p>
         <div id="room-controls" class="room-controls" hidden>
-          <button id="room-select-toggle" class="room-select-toggle" type="button" aria-pressed="false">Select rooms</button>
+          <div class="cleaning-mode-options" role="group" aria-label="Targeted cleaning mode">
+            <button id="room-select-toggle" type="button" aria-pressed="false">Rooms</button>
+            <button id="zone-select-toggle" type="button" aria-pressed="false">Draw zone</button>
+            <button id="spot-select-toggle" type="button" aria-pressed="false">Spot</button>
+          </div>
           <div id="room-selection" class="room-selection" hidden>
             <div class="room-selection-heading">
               <div>
-                <strong>Cleaning order</strong>
+                <strong id="selection-title">Cleaning order</strong>
                 <span id="room-selection-note">Tap rooms on the map or below</span>
               </div>
               <button id="room-clear" class="text-button" type="button" disabled>Clear</button>
             </div>
             <div id="room-list" class="room-list" aria-label="Rooms"></div>
+            <p id="zone-instructions" class="zone-instructions" hidden></p>
+            <label class="passes-control" for="clean-passes">
+              <span>Cleaning passes</span>
+              <select id="clean-passes">
+                <option value="1">1 pass</option>
+                <option value="2">2 passes</option>
+              </select>
+            </label>
             <button id="room-clean" class="primary-button" type="button" disabled>Clean selected rooms</button>
           </div>
         </div>
@@ -173,6 +185,54 @@
       <section class="lifetime-card" aria-label="Lifetime cleaning statistics">
         <div><span>Total area</span><strong id="total-area">—</strong></div>
         <div><span>Total time</span><strong id="total-time">—</strong></div>
+      </section>
+
+      <section class="section-block schedules-section" aria-labelledby="schedules-title">
+        <div class="section-heading">
+          <h2 id="schedules-title">Cleaning schedules</h2>
+          <span id="schedule-timezone"></span>
+        </div>
+        <form id="schedule-form" class="schedule-form">
+          <label>
+            <span>Name (optional)</span>
+            <input id="schedule-name" type="text" maxlength="60" placeholder="Morning clean">
+          </label>
+          <div class="schedule-form-row">
+            <label>
+              <span>Time</span>
+              <input id="schedule-time" type="time" value="09:00" required>
+            </label>
+            <label>
+              <span>Target</span>
+              <select id="schedule-target" required>
+                <option value="all">Whole home</option>
+                <option value="rooms">Selected rooms</option>
+                <option value="zone">Current zone or spot</option>
+              </select>
+            </label>
+            <label>
+              <span>Passes</span>
+              <select id="schedule-repeats">
+                <option value="1">1 pass</option>
+                <option value="2">2 passes</option>
+              </select>
+            </label>
+          </div>
+          <fieldset class="schedule-days">
+            <legend>Repeat on</legend>
+            <label><input type="checkbox" value="0"><span>Mon</span></label>
+            <label><input type="checkbox" value="1"><span>Tue</span></label>
+            <label><input type="checkbox" value="2"><span>Wed</span></label>
+            <label><input type="checkbox" value="3"><span>Thu</span></label>
+            <label><input type="checkbox" value="4"><span>Fri</span></label>
+            <label><input type="checkbox" value="5"><span>Sat</span></label>
+            <label><input type="checkbox" value="6"><span>Sun</span></label>
+          </fieldset>
+          <p id="schedule-error" class="form-error" role="alert"></p>
+          <button id="schedule-add" class="primary-button" type="submit">Add schedule</button>
+        </form>
+        <div id="schedule-list" class="schedule-list"></div>
+        <p id="schedule-empty" class="history-empty">No cleaning schedules yet.</p>
       </section>
 
       <section class="section-block history-section" aria-labelledby="history-title">

@@ -7,12 +7,13 @@ const powerButtons = [...document.querySelectorAll("[data-power]")];
 const connectionNote = document.querySelector("#connection-note");
 const toast = document.querySelector("#toast");
 const lifetimes = { mainBrush: 300, sideBrush: 200, filter: 150 };
-const vacuumMap = new VacuumMap(document.querySelector("#map-canvas"), toggleRoom);
+const vacuumMap = new VacuumMap(document.querySelector("#map-canvas"), handleMapTap, handleZoneDraw);
 const historyMap = new VacuumMap(document.querySelector("#history-map-canvas"));
 const historyDialog = document.querySelector("#history-dialog");
 let activeHistory;
 let selectedRooms = [];
-let roomSelectionMode = false;
+let selectedZone = null;
+let cleaningMode = null;
 let eventSource;
 let toastTimer;
 let latestSnapshot;
@@ -23,6 +24,9 @@ let mapLoading = false;
 let historyRequested = false;
 let historyLoading = false;
 let loadedHistoryAt;
+let schedulesRequested = false;
+let schedulesLoading = false;
+let loadedSchedulesAt;
 
 async function api(path, options = {}) {
   const response = await fetch(path, {
@@ -130,16 +134,40 @@ function updateConsumables(consumables) {
   });
 }
 
+function hasCleaningTarget() {
+  return cleaningMode === "rooms" ? selectedRooms.length > 0 : Boolean(selectedZone);
+}
+
 function updateRoomControls() {
   const rooms = vacuumMap.getRooms();
   const available = new Set(rooms.map(room => room.id));
   selectedRooms = selectedRooms.filter(id => available.has(id));
   document.querySelector("#room-controls").hidden = rooms.length === 0;
-  document.querySelector("#room-selection").hidden = !roomSelectionMode;
-  const toggle = document.querySelector("#room-select-toggle");
-  toggle.textContent = roomSelectionMode ? "Done" : "Select rooms";
-  toggle.setAttribute("aria-pressed", String(roomSelectionMode));
-  document.querySelector("#room-clear").disabled = selectedRooms.length === 0;
+  document.querySelector("#room-selection").hidden = !cleaningMode;
+  ["room", "zone", "spot"].forEach(mode => {
+    document.querySelector(`#${mode}-select-toggle`).setAttribute(
+      "aria-pressed", String(cleaningMode === `${mode}${mode === "room" ? "s" : ""}`)
+    );
+  });
+  const selectingRooms = cleaningMode === "rooms";
+  document.querySelector("#room-list").hidden = !selectingRooms;
+  document.querySelector("#zone-instructions").hidden = selectingRooms;
+  document.querySelector("#selection-title").textContent = selectingRooms
+    ? "Cleaning order" : cleaningMode === "zone" ? "Custom zone" : "Spot cleaning";
+  document.querySelector("#room-selection-note").textContent = selectingRooms
+    ? "Tap rooms on the map or below"
+    : "Choose how many times to clean the target";
+  document.querySelector("#room-clear").disabled = !hasCleaningTarget();
+  const instructions = document.querySelector("#zone-instructions");
+  if (cleaningMode === "zone") {
+    instructions.textContent = selectedZone
+      ? `Zone ready: ${zoneDimensions(selectedZone)}. Drag again to replace it.`
+      : "Drag a rectangle over the area you want to clean.";
+  } else if (cleaningMode === "spot") {
+    instructions.textContent = selectedZone
+      ? "1.5 × 1.5 m spot ready. Tap the map to move it."
+      : "Tap the map to place a 1.5 × 1.5 m cleaning area.";
+  }
   const roomList = document.querySelector("#room-list");
   roomList.replaceChildren();
   rooms.forEach(room => {
@@ -161,26 +189,58 @@ function updateRoomControls() {
     roomList.append(button);
   });
   const cleanButton = document.querySelector("#room-clean");
-  cleanButton.textContent = selectedRooms.length
-    ? `Clean ${selectedRooms.length} room${selectedRooms.length === 1 ? "" : "s"}`
-    : "Clean selected rooms";
-  cleanButton.disabled = !latestSnapshot?.online || commandPending || selectedRooms.length === 0;
-  vacuumMap.setRoomSelection(selectedRooms, roomSelectionMode);
-  document.querySelector("#map-note").textContent = roomSelectionMode
-    ? "Tap rooms in the order you want them cleaned"
-    : "Tap a room for selective cleaning · Drag to pan";
+  cleanButton.textContent = selectingRooms
+    ? selectedRooms.length
+      ? `Clean ${selectedRooms.length} room${selectedRooms.length === 1 ? "" : "s"}`
+      : "Clean selected rooms"
+    : cleaningMode === "zone" ? "Clean zone" : "Clean spot";
+  cleanButton.disabled = !latestSnapshot?.online || commandPending || !hasCleaningTarget();
+  vacuumMap.setRoomSelection(selectedRooms, selectingRooms);
+  vacuumMap.setCleaningTarget(cleaningMode, selectedZone);
+  const notes = {
+    rooms: "Tap rooms in cleaning order · Drag elsewhere to pan",
+    zone: "Drag on the map to draw a cleaning zone",
+    spot: "Tap a location to place a 1.5 × 1.5 m cleaning spot"
+  };
+  document.querySelector("#map-note").textContent = notes[cleaningMode]
+    || "Choose Rooms, Draw zone, or Spot for targeted cleaning · Drag to pan";
 }
 
-function toggleRoom(roomId) {
-  if (!roomSelectionMode) {
-    roomSelectionMode = true;
-    selectedRooms = [roomId];
+function zoneDimensions(zone) {
+  return `${(Math.abs(zone[2] - zone[0]) / 1000).toFixed(1)} × ${(Math.abs(zone[3] - zone[1]) / 1000).toFixed(1)} m`;
+}
+
+function setCleaningMode(mode) {
+  cleaningMode = cleaningMode === mode ? null : mode;
+  updateRoomControls();
+}
+
+function handleZoneDraw(zone) {
+  selectedZone = zone;
+  cleaningMode = "zone";
+  updateRoomControls();
+}
+
+function handleMapTap(roomId, position) {
+  if (cleaningMode === "spot") {
+    if (!position) return;
+    selectedZone = [position[0] - 750, position[1] - 750, position[0] + 750, position[1] + 750];
     updateRoomControls();
     return;
   }
+  if (!Number.isInteger(roomId)) return;
+  if (cleaningMode !== "rooms") {
+    cleaningMode = "rooms";
+    selectedRooms = [];
+  }
+  toggleRoom(roomId);
+}
+
+function toggleRoom(roomId) {
   const index = selectedRooms.indexOf(roomId);
   if (index >= 0) selectedRooms.splice(index, 1);
   else selectedRooms.push(roomId);
+  cleaningMode = "rooms";
   updateRoomControls();
 }
 
@@ -259,6 +319,95 @@ async function loadHistory() {
   }
 }
 
+function scheduleTargetLabel(target) {
+  const passes = `${target.repeats || 1} pass${target.repeats === 2 ? "es" : ""}`;
+  if (target.type === "all") return `Whole home · ${passes}`;
+  if (target.type === "rooms") {
+    const available = vacuumMap.getRooms();
+    const names = target.roomIds.map(id => available.find(room => room.id === id)?.name || `Room ${id + 1}`);
+    return `${names.join(", ")} · ${passes}`;
+  }
+  const dimensions = target.zones.map(zoneDimensions).join(", ");
+  return `${target.zones.length} zone${target.zones.length === 1 ? "" : "s"} (${dimensions}) · ${passes}`;
+}
+
+async function loadSchedules() {
+  if (schedulesLoading) return;
+  schedulesLoading = true;
+  schedulesRequested = true;
+  try {
+    const { schedules, timezone } = await api("api/schedules");
+    loadedSchedulesAt = latestSnapshot?.schedulesUpdatedAt || Date.now();
+    document.querySelector("#schedule-timezone").textContent = timezone;
+    const list = document.querySelector("#schedule-list");
+    list.replaceChildren();
+    document.querySelector("#schedule-empty").hidden = schedules.length > 0;
+    const dayNames = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+    schedules.forEach(schedule => {
+      const item = document.createElement("article");
+      item.className = "schedule-item";
+      const details = document.createElement("div");
+      const title = document.createElement("h3");
+      title.textContent = `${schedule.time} · ${schedule.name || "Cleaning"}`;
+      const recurrence = document.createElement("p");
+      recurrence.textContent = `${schedule.days.map(day => dayNames[day]).join(", ")} · ${scheduleTargetLabel(schedule.target)}`;
+      details.append(title, recurrence);
+      if (schedule.lastRunAt) {
+        const result = document.createElement("p");
+        result.className = "schedule-result";
+        const date = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" })
+          .format(new Date(schedule.lastRunAt));
+        result.textContent = `${date}: ${schedule.lastRunStatus}`;
+        details.append(result);
+      }
+      const actions = document.createElement("div");
+      actions.className = "schedule-item-actions";
+      const toggle = document.createElement("button");
+      toggle.type = "button";
+      toggle.className = "schedule-toggle";
+      toggle.textContent = schedule.enabled ? "On" : "Off";
+      toggle.setAttribute("aria-pressed", String(schedule.enabled));
+      toggle.setAttribute("aria-label", `${schedule.enabled ? "Disable" : "Enable"} ${schedule.name || schedule.time} schedule`);
+      toggle.addEventListener("click", async () => {
+        toggle.disabled = true;
+        try {
+          await api(`api/schedule?id=${encodeURIComponent(schedule.id)}`, {
+            method: "PUT", body: JSON.stringify({ enabled: !schedule.enabled })
+          });
+          await loadSchedules();
+        } catch (error) {
+          showToast(error.message);
+          toggle.disabled = false;
+        }
+      });
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.className = "schedule-delete";
+      remove.textContent = "Delete";
+      remove.addEventListener("click", async () => {
+        if (!window.confirm(`Delete the ${schedule.time} cleaning schedule?`)) return;
+        remove.disabled = true;
+        try {
+          await api(`api/schedule?id=${encodeURIComponent(schedule.id)}`, { method: "DELETE" });
+          await loadSchedules();
+        } catch (error) {
+          showToast(error.message);
+          remove.disabled = false;
+        }
+      });
+      actions.append(toggle, remove);
+      item.append(details, actions);
+      list.append(item);
+    });
+  } catch (error) {
+    schedulesRequested = false;
+    if (error.status === 401) showLogin("Your session has expired. Enter the access token again.");
+    else document.querySelector("#schedule-error").textContent = error.message;
+  } finally {
+    schedulesLoading = false;
+  }
+}
+
 function historyPlaybackDuration(detail) {
   return Math.min(30000, Math.max(10000, (number(detail.cleanTime) || 0) * 10));
 }
@@ -313,6 +462,9 @@ function render(snapshot) {
   if (!historyRequested || (snapshot.historyUpdatedAt && snapshot.historyUpdatedAt !== loadedHistoryAt)) {
     loadHistory();
   }
+  if (!schedulesRequested || (snapshot.schedulesUpdatedAt && snapshot.schedulesUpdatedAt !== loadedSchedulesAt)) {
+    loadSchedules();
+  }
   commandButtons.forEach(button => {
     button.disabled = !online || commandPending;
   });
@@ -324,7 +476,7 @@ function render(snapshot) {
     button.disabled = !online || commandPending;
     button.setAttribute("aria-pressed", String(button.dataset.power === power));
   });
-  document.querySelector("#room-clean").disabled = !online || commandPending || selectedRooms.length === 0;
+  document.querySelector("#room-clean").disabled = !online || commandPending || !hasCleaningTarget();
 }
 
 async function refresh() {
@@ -358,27 +510,29 @@ function connectEvents() {
   });
 }
 
-document.querySelector("#room-select-toggle").addEventListener("click", () => {
-  roomSelectionMode = !roomSelectionMode;
-  updateRoomControls();
-});
+document.querySelector("#room-select-toggle").addEventListener("click", () => setCleaningMode("rooms"));
+document.querySelector("#zone-select-toggle").addEventListener("click", () => setCleaningMode("zone"));
+document.querySelector("#spot-select-toggle").addEventListener("click", () => setCleaningMode("spot"));
 document.querySelector("#room-clear").addEventListener("click", () => {
-  selectedRooms = [];
+  if (cleaningMode === "rooms") selectedRooms = [];
+  else selectedZone = null;
   updateRoomControls();
 });
 document.querySelector("#room-clean").addEventListener("click", async () => {
-  if (!selectedRooms.length) return;
+  if (!hasCleaningTarget()) return;
+  const repeats = Number(document.querySelector("#clean-passes").value);
   const roomCount = selectedRooms.length;
   commandPending = true;
   document.querySelector("#room-clean").disabled = true;
   try {
-    await api("api/clean-rooms", {
+    const rooms = cleaningMode === "rooms";
+    await api(rooms ? "api/clean-rooms" : "api/clean-zones", {
       method: "POST",
-      body: JSON.stringify({ roomIds: selectedRooms })
+      body: JSON.stringify(rooms ? { roomIds: selectedRooms, repeats } : { zones: [selectedZone], repeats })
     });
-    showToast(`Cleaning ${roomCount} room${roomCount === 1 ? "" : "s"} requested`);
-    roomSelectionMode = false;
-    selectedRooms = [];
+    showToast(rooms
+      ? `Cleaning ${roomCount} room${roomCount === 1 ? "" : "s"} requested`
+      : `${cleaningMode === "zone" ? "Zone" : "Spot"} cleaning requested`);
   } catch (error) {
     if (error.status === 401) showLogin("Your session has expired. Enter the access token again.");
     else showToast(error.message);
@@ -388,6 +542,39 @@ document.querySelector("#room-clean").addEventListener("click", async () => {
     updateRoomControls();
   }
 });
+document.querySelector("#schedule-form").addEventListener("submit", async event => {
+  event.preventDefault();
+  const targetType = document.querySelector("#schedule-target").value;
+  const repeats = Number(document.querySelector("#schedule-repeats").value);
+  const target = { type: targetType, repeats };
+  if (targetType === "rooms") target.roomIds = selectedRooms;
+  if (targetType === "zone") target.zones = selectedZone ? [selectedZone] : [];
+  const days = [...document.querySelectorAll(".schedule-days input:checked")].map(input => Number(input.value));
+  const error = document.querySelector("#schedule-error");
+  error.textContent = "";
+  const submit = document.querySelector("#schedule-add");
+  submit.disabled = true;
+  try {
+    await api("api/schedules", {
+      method: "POST",
+      body: JSON.stringify({
+        name: document.querySelector("#schedule-name").value,
+        time: document.querySelector("#schedule-time").value,
+        days, target
+      })
+    });
+    document.querySelector("#schedule-name").value = "";
+    document.querySelectorAll(".schedule-days input:checked").forEach(input => { input.checked = false; });
+    await loadSchedules();
+    showToast("Cleaning schedule added");
+  } catch (exception) {
+    if (exception.status === 401) showLogin("Your session has expired. Enter the access token again.");
+    else error.textContent = exception.message;
+  } finally {
+    submit.disabled = false;
+  }
+});
+
 powerButtons.forEach(button => {
   button.addEventListener("click", async () => {
     const mode = button.dataset.power;

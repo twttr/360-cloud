@@ -44,6 +44,7 @@ import json
 import math
 import os
 import queue
+import re
 import secrets
 import socket
 import ssl
@@ -52,6 +53,7 @@ import threading
 import time
 import urllib.request
 from urllib.parse import parse_qs, urlencode
+from zoneinfo import ZoneInfo
 
 D = os.path.dirname(os.path.abspath(__file__))
 
@@ -74,6 +76,7 @@ CONFIG_FILE = os.environ.get("CONFIG_FILE", "/tmp/fakecloud_config.json")
 ROBOT_SN = os.environ.get("ROBOT_SN", "")
 APP_QID = os.environ.get("APP_QID", "")
 PWA_TOKEN = os.environ.get("PWA_TOKEN", "")
+SCHEDULE_TIMEZONE = os.environ.get("SCHEDULE_TIMEZONE", "Europe/Berlin")
 PWA_DIR = os.path.join(D, "pwa")
 
 os.makedirs(LOGDIR, exist_ok=True)
@@ -432,6 +435,7 @@ STATE = {"sid": None, "pushkey": None, "app_pushkey": None,
 APP_PUSH_CLIENTS = []          # sockets of app push connections (product 60009)
 APP_PUSH_LOCK = threading.Lock()
 ROBOT_PUSH = {"conn": None, "lock": threading.Lock(), "seq": {"seq": 0x5A61111111111111}}
+SCHEDULE_LOCK = threading.Lock()
 
 
 def load_state():
@@ -694,6 +698,7 @@ def pwa_snapshot():
         "updatedAt": STATE.get("last_status_at"),
         "mapUpdatedAt": STATE.get("map_updated_at"),
         "historyUpdatedAt": STATE.get("history_updated_at"),
+        "schedulesUpdatedAt": STATE.get("schedules_updated_at"),
         "serverTime": int(time.time() * 1000),
     }
 
@@ -713,12 +718,14 @@ def pwa_publish():
                 pass
 
 
-def prepare_room_cleaning(room_ids):
+def prepare_room_cleaning(room_ids, repeats=1):
     if (not isinstance(room_ids, list) or not room_ids or len(room_ids) > 64
             or any(not isinstance(room_id, int) or isinstance(room_id, bool)
                    for room_id in room_ids)
             or len(set(room_ids)) != len(room_ids)):
         raise ValueError("Choose one or more distinct rooms")
+    if not isinstance(repeats, int) or isinstance(repeats, bool) or repeats not in (1, 2):
+        raise ValueError("Choose one or two cleaning passes")
     try:
         with open(MAP_FILE) as f:
             document = json.load(f)
@@ -738,6 +745,10 @@ def prepare_room_cleaning(room_ids):
     area_setting = copy.deepcopy(smart_area)
     area_setting["activeIds"] = room_ids
     area_setting["autoOrder"] = False
+    area_setting["cleanTimes"] = repeats
+    for room in area_setting.get("value", []):
+        if room.get("id") in room_ids:
+            room["cleanTimes"] = repeats
     return str(clean_id), area_setting
 
 
@@ -746,6 +757,157 @@ def start_room_cleaning(clean_id, area_setting, usid, taskid):
     save_state()
     data = {"cleanid": str(clean_id), "cmd": "start", "mapId": 0, "mapUrl": ""}
     return send_robot_command("26100", data, usid=usid, taskid=taskid, raw=True)
+
+
+def prepare_zone_cleaning(zones, repeats):
+    if (not isinstance(zones, list) or not zones or len(zones) > 8
+            or not isinstance(repeats, int) or isinstance(repeats, bool)
+            or repeats not in (1, 2)):
+        raise ValueError("Choose up to eight zones and one or two cleaning passes")
+    normalized = []
+    for zone in zones:
+        if (not isinstance(zone, list) or len(zone) != 4
+                or any(not isinstance(value, (int, float)) or isinstance(value, bool)
+                       or not math.isfinite(value) or abs(value) > 100000 for value in zone)):
+            raise ValueError("Invalid zone coordinates")
+        x1, y1, x2, y2 = (round(value) for value in zone)
+        left, right = sorted((x1, x2))
+        bottom, top = sorted((y1, y2))
+        if right - left < 250 or top - bottom < 250:
+            raise ValueError("Each zone must be at least 0.25 m wide and high")
+        if right - left > 20000 or top - bottom > 20000:
+            raise ValueError("Each zone must be smaller than 20 m in both directions")
+        normalized.append([left, bottom, right, top])
+    try:
+        with open(MAP_FILE) as f:
+            document = json.load(f)
+        map_id = document["mapId"]
+        if not isinstance(map_id, int) or isinstance(map_id, bool) or map_id < 0:
+            raise ValueError
+    except (FileNotFoundError, ValueError, KeyError, TypeError):
+        raise ValueError("Map is not available yet")
+    return map_id, normalized, repeats
+
+
+def start_zone_cleaning(zones, repeats, usid, taskid):
+    map_id, normalized, repeats = prepare_zone_cleaning(zones, repeats)
+    areas = []
+    for index, (left, bottom, right, top) in enumerate(normalized):
+        areas.append({
+            "vertexs": [[left, bottom], [left, top], [right, top], [right, bottom]],
+            "active": "normal",
+            "name": f"Area {index + 1}",
+            "tag": "",
+            "id": index + 1,
+            "mode": "default",
+            "cleanTimes": repeats,
+        })
+    payload = {
+        "cmds": [
+            {"infoType": "21023", "data": {
+                "mapId": map_id, "cleanId": [-2], "extraAreas": areas,
+                "cleanTimes": repeats,
+            }},
+            {"infoType": "21005", "data": {
+                "mode": "reAppointClean", "globalCleanTimes": repeats,
+            }},
+        ],
+        "mainCmds": ["21005"],
+    }
+    return send_robot_command("30000", payload, usid=usid, taskid=taskid, raw=True)
+
+
+def validate_schedule(request):
+    if not isinstance(request, dict):
+        raise ValueError("Invalid schedule")
+    name = request.get("name", "")
+    if not isinstance(name, str):
+        raise ValueError("Invalid schedule name")
+    name = name.strip()[:60]
+    at = request.get("time")
+    if not isinstance(at, str) or not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", at):
+        raise ValueError("Choose a valid time")
+    days = request.get("days")
+    if (not isinstance(days, list) or not days or len(days) > 7
+            or any(not isinstance(day, int) or isinstance(day, bool) or day < 0 or day > 6
+                   for day in days)
+            or len(set(days)) != len(days)):
+        raise ValueError("Choose one or more distinct weekdays")
+    target = request.get("target")
+    if not isinstance(target, dict):
+        raise ValueError("Choose a cleaning target")
+    target_type = target.get("type")
+    repeats = target.get("repeats", 1)
+    if not isinstance(repeats, int) or isinstance(repeats, bool) or repeats not in (1, 2):
+        raise ValueError("Choose one or two cleaning passes")
+    normalized_target = {"type": target_type, "repeats": repeats}
+    if target_type == "rooms":
+        room_ids = target.get("roomIds")
+        prepare_room_cleaning(room_ids, repeats)
+        normalized_target["roomIds"] = room_ids
+    elif target_type == "zone":
+        _, zones, _ = prepare_zone_cleaning(target.get("zones"), repeats)
+        normalized_target["zones"] = zones
+    elif target_type != "all":
+        raise ValueError("Unknown cleaning target")
+    enabled = request.get("enabled", True)
+    if not isinstance(enabled, bool):
+        raise ValueError("Invalid enabled state")
+    return {"name": name, "time": at, "days": sorted(days),
+            "target": normalized_target, "enabled": enabled}
+
+
+def run_scheduled_target(target, schedule_id):
+    taskid = secrets.token_hex(8)
+    usid = f"schedule:{schedule_id}"
+    if target["type"] == "all":
+        return send_robot_command("21005", {"mode": "smartClean", "globalCleanTimes": target["repeats"]},
+                                  usid=usid, taskid=taskid)
+    if target["type"] == "rooms":
+        clean_id, area_setting = prepare_room_cleaning(target["roomIds"], target["repeats"])
+        return start_room_cleaning(clean_id, area_setting, usid, taskid)
+    return start_zone_cleaning(target["zones"], target["repeats"], usid, taskid)
+
+
+def schedule_worker():
+    try:
+        timezone = ZoneInfo(SCHEDULE_TIMEZONE)
+    except Exception as error:
+        log(f"schedule timezone {SCHEDULE_TIMEZONE!r} unavailable: {error}; using UTC")
+        timezone = datetime.timezone.utc
+    time.sleep(10)
+    while True:
+        now = datetime.datetime.now(timezone)
+        run_key = now.strftime("%Y-%m-%dT%H:%M")
+        due = []
+        with SCHEDULE_LOCK:
+            for schedule in STATE.get("schedules", []):
+                if (schedule.get("enabled") and now.weekday() in schedule.get("days", [])
+                        and schedule.get("time") == now.strftime("%H:%M")
+                        and schedule.get("lastRunKey") != run_key):
+                    schedule["lastRunKey"] = run_key
+                    due.append(copy.deepcopy(schedule))
+            if due:
+                save_state()
+        for schedule in due:
+            if not ROBOT_PUSH.get("conn"):
+                result = "Robot was offline"
+            else:
+                try:
+                    sent = run_scheduled_target(schedule["target"], schedule["id"])
+                    result = "Command sent" if sent else "Command could not be sent"
+                except (ValueError, AttributeError, KeyError, TypeError) as error:
+                    result = f"Failed: {error}"
+            with SCHEDULE_LOCK:
+                current = next((item for item in STATE.get("schedules", [])
+                                if item.get("id") == schedule["id"]), None)
+                if current:
+                    current["lastRunAt"] = int(time.time() * 1000)
+                    current["lastRunStatus"] = result
+                    save_state()
+            log(f"   schedule {schedule['id']} ({schedule.get('name') or schedule['time']}): {result}")
+            pwa_publish()
+        time.sleep(15)
 
 
 def pwa_authenticated(headers):
@@ -870,6 +1032,51 @@ def pwa_handle_http(conn, method, path, headers, body, peer):
                 except (ValueError, AttributeError) as error:
                     return json_response(502, {"error": str(error)})
             return json_response(200, record)
+        if clean_path == "/pwa/api/schedules" and method in ("GET", "HEAD"):
+            return json_response(200, {"schedules": STATE.get("schedules", []),
+                                       "timezone": SCHEDULE_TIMEZONE})
+        if clean_path == "/pwa/api/schedules" and method == "POST":
+            try:
+                schedule = validate_schedule(json.loads(body or b"{}"))
+            except (ValueError, AttributeError) as error:
+                return json_response(400, {"error": str(error) or "Invalid schedule"})
+            if len(STATE.get("schedules", [])) >= 50:
+                return json_response(409, {"error": "A maximum of 50 schedules is supported"})
+            schedule["id"] = secrets.token_hex(8)
+            with SCHEDULE_LOCK:
+                STATE.setdefault("schedules", []).append(schedule)
+                STATE["schedules_updated_at"] = int(time.time() * 1000)
+                save_state()
+            pwa_publish()
+            return json_response(201, schedule)
+        if clean_path == "/pwa/api/schedule" and method in ("PUT", "DELETE"):
+            schedule_id = parse_qs(path.partition("?")[2]).get("id", [""])[0]
+            with SCHEDULE_LOCK:
+                schedules = STATE.get("schedules", [])
+                index = next((position for position, item in enumerate(schedules)
+                              if item.get("id") == schedule_id), None)
+                if index is None:
+                    return json_response(404, {"error": "Schedule not found"})
+                existing = schedules[index]
+                if method == "DELETE":
+                    schedules.pop(index)
+                    result = {"deleted": True}
+                else:
+                    try:
+                        request = json.loads(body or b"{}")
+                        schedule = validate_schedule({**existing, **request})
+                    except (ValueError, AttributeError) as error:
+                        return json_response(400, {"error": str(error) or "Invalid schedule"})
+                    schedule.update({"id": schedule_id,
+                                     "lastRunKey": existing.get("lastRunKey"),
+                                     "lastRunAt": existing.get("lastRunAt"),
+                                     "lastRunStatus": existing.get("lastRunStatus")})
+                    schedules[index] = schedule
+                    result = schedule
+                STATE["schedules_updated_at"] = int(time.time() * 1000)
+                save_state()
+            pwa_publish()
+            return json_response(200, result)
         if clean_path == "/pwa/api/command" and method == "POST":
             try:
                 action = json.loads(body or b"{}").get("action")
@@ -897,8 +1104,10 @@ def pwa_handle_http(conn, method, path, headers, body, peer):
             return json_response(202, {"accepted": True, "taskid": taskid, "mode": mode})
         if clean_path == "/pwa/api/clean-rooms" and method == "POST":
             try:
-                room_ids = json.loads(body or b"{}").get("roomIds")
-                clean_id, area_setting = prepare_room_cleaning(room_ids)
+                request = json.loads(body or b"{}")
+                room_ids = request.get("roomIds")
+                repeats = request.get("repeats", 1)
+                clean_id, area_setting = prepare_room_cleaning(room_ids, repeats)
             except (ValueError, AttributeError) as error:
                 return json_response(400, {"error": str(error) or "Invalid room selection"})
             if not ROBOT_PUSH.get("conn"):
@@ -908,6 +1117,21 @@ def pwa_handle_http(conn, method, path, headers, body, peer):
                 return json_response(503, {"error": "Command could not be sent"})
             log(f"   PWA room cleaning requested: cleanId={clean_id} rooms={room_ids}")
             return json_response(202, {"accepted": True, "taskid": taskid, "roomIds": room_ids})
+        if clean_path == "/pwa/api/clean-zones" and method == "POST":
+            try:
+                request = json.loads(body or b"{}")
+                zones = request.get("zones")
+                repeats = request.get("repeats", 1)
+                if not ROBOT_PUSH.get("conn"):
+                    return json_response(409, {"error": "Robot is offline"})
+                taskid = secrets.token_hex(8)
+                if not start_zone_cleaning(zones, repeats, "pwa", taskid):
+                    return json_response(503, {"error": "Command could not be sent"})
+            except (ValueError, AttributeError) as error:
+                return json_response(400, {"error": str(error) or "Invalid zone selection"})
+            log(f"   PWA zone cleaning requested: zones={zones} repeats={repeats}")
+            return json_response(202, {"accepted": True, "taskid": taskid,
+                                       "zones": zones, "repeats": repeats})
         return json_response(404, {"error": "Not found"})
     if method not in ("GET", "HEAD"):
         return json_response(405, {"error": "Method not allowed"})
@@ -1867,6 +2091,7 @@ def main():
     else:
         log("TLS listener DISABLED (TLS_PORT=0)")
     threading.Thread(target=nextdns_watchdog, daemon=True).start()
+    threading.Thread(target=schedule_worker, daemon=True).start()
     while True:
         time.sleep(3600)
 
