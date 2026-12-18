@@ -34,7 +34,6 @@ Copy `.env.example` to `.env` and set:
 - `TAILNET_IP`: the NAS Tailscale IPv4 address
 - `ROBOT_SN`: robot serial number
 - `APP_QID`: numeric 360 account ID
-- `NEXTDNS_LINKIP_URL`: optional linked-IP refresh URL; leave empty if unused
 
 Copy `config.example.json` to `data/config.json`. The configuration is re-read
 on new connections. Important settings include:
@@ -89,7 +88,7 @@ NAS web interface remains available through its LAN address.
 
 Configure Tailscale Split DNS for `360.cn` to use `TAILNET_IP`. On the LAN,
 rewrite `q.smart.360.cn`, `smart.360.cn`, `mdm.openapi.360.cn`, and
-`ota5.jia.360.cn` to `FAKE_IP` using the router or NextDNS.
+`ota5.jia.360.cn` to `FAKE_IP` using your router or DNS provider.
 
 ## Official iOS app
 
@@ -110,8 +109,8 @@ Stop the container first because robot telemetry saves the same state file while
 the service is running.
 
 Login, captcha, and SMS require the real 360 service. Temporarily disable
-Tailscale Split DNS and the iPhone's separate NextDNS profile, log in, then
-re-enable Tailscale. Router-side DNS for the robot can remain enabled.
+Tailscale Split DNS and any separate DNS filtering profile on the iPhone, log
+in, then re-enable Tailscale. Router-side DNS for the robot can remain enabled.
 
 Server-to-app envelopes use string `createTime`, numeric `event`, string
 `taskid`, the robot SN, and string `data`.
@@ -136,7 +135,7 @@ Robot state, app credentials, keys, and logs persist in `data/`.
   connection to the real cloud. Renew/fix `le.crt` and `le.key`, then restart.
 - If app packets are acknowledged but battery/map do not render, verify the app
   `pushKey` and SID in `data/state.json`.
-- NextDNS linked-IP drift can disable router rewrites. Refresh the profile's
-  Linked IP URL from the LAN or set `NEXTDNS_LINKIP_URL` for automatic refresh.
+- If the robot unexpectedly returns to the vendor cloud, verify that the DNS
+  rewrites are still active and the robot is using the expected resolver.
 - To return to the stock cloud, remove the DNS rewrites and reboot the robot.
   The fake cloud does not modify robot firmware or persistent robot state.

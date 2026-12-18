@@ -30,10 +30,10 @@ You need:
 - A 360 S7 already paired and working in the official app
 - A NAS or Linux server on the same LAN, with Docker and Docker Compose
 - Docker macvlan support and an unused IP address on your LAN
-- A way to change LAN DNS answers: router DNS overrides or NextDNS
+- A way to change LAN DNS answers through your router or DNS provider
 - Tailscale on the NAS and phone for remote access
 - A publicly trusted TLS certificate; a Tailscale certificate is suitable
-- Proxyman or a similar HTTPS inspection tool if you want to use the official app
+- An HTTPS inspection tool if you want to use the official app
 
 Use your own robot, account, and network. Do not expose the service directly to
 the public Internet, and do not commit `.env`, `data/`, certificates, or keys.
@@ -83,9 +83,6 @@ nano .env
 
 Example values are placeholders. Replace all of them with your own values,
 especially `FAKE_IP`, `TAILNET_IP`, `ROBOT_SN`, `APP_QID`, and the LAN settings.
-
-`NEXTDNS_LINKIP_URL` is optional. If you use NextDNS, its Setup page provides a
-Linked IP update URL. It contains a private update token; keep it out of Git.
 
 The supplied `data/config.json` selects the public certificate, local push
 handling, app forwarding, and OTA blocking. Leave `debug_capture:false` during
@@ -151,9 +148,8 @@ mdm.openapi.360.cn
 ota5.jia.360.cn
 ```
 
-With NextDNS, add four Rewrites and make sure the phones and robot use that
-NextDNS profile through the router. If NextDNS uses Linked IP, refresh it from
-the LAN or configure `NEXTDNS_LINKIP_URL` for automatic refresh.
+Configure these records in your router or DNS provider, and make sure the robot
+and phones use the resolver where the records are defined.
 
 ### Phone away from home
 
@@ -163,7 +159,8 @@ In the Tailscale admin console:
 2. Add **Split DNS** for `360.cn`.
 3. Set its nameserver to `TAILNET_IP`.
 4. On the iPhone, enable Tailscale and **Use Tailscale DNS**.
-5. Disable the iPhone's separate NextDNS profile to avoid competing DNS routes.
+5. Disable any separate DNS filtering profile on the iPhone to avoid competing
+   DNS routes.
 
 This DNS configuration is for device operation. Temporarily disable it whenever
 you need to perform a fresh account login.
@@ -204,10 +201,11 @@ cannot decrypt battery or map data.
 
 If you do not already have these values, capture a fresh real login:
 
-1. Temporarily disable Tailscale Split DNS and the iPhone's separate NextDNS
-   profile so the app reaches the real 360 service.
-2. Configure Proxyman on your computer and iPhone, including its iOS CA and SSL
-   proxying for `q.smart.360.cn`, following Proxyman's official iOS guide.
+1. Temporarily disable Tailscale Split DNS and any separate DNS filtering
+   profile on the iPhone so the app reaches the real 360 service.
+2. Configure your HTTPS inspection tool on your computer and iPhone, including
+   its iOS CA and SSL proxying for `q.smart.360.cn`, following the tool's iOS
+   setup guide.
 3. Force-close and reopen the app. Log out and back in if a fresh login is needed.
 4. Find the `POST /common/user/login` request.
 5. In its JSON response, copy `data.pushKey` and `data.sid`.
@@ -329,16 +327,16 @@ again. Wait about 20 seconds after reopening the robot page.
 
 ### Login, SMS, or captcha fails
 
-Disable the 360 Split DNS override and the iPhone's separate NextDNS profile,
-then log in through the real service. Re-enable Tailscale afterward and update
-the app credentials if the login created a new session.
+Disable the 360 Split DNS override and any separate DNS filtering profile on the
+iPhone, then log in through the real service. Re-enable Tailscale afterward and
+update the app credentials if the login created a new session.
 
 ### App works at home but not away
 
 - Confirm Tailscale and **Use Tailscale DNS** are enabled.
 - Confirm Split DNS for `360.cn` points to `TAILNET_IP`.
 - Run `tailnet-dnat.sh` on the NAS.
-- Disable the phone's separate NextDNS profile.
+- Disable any separate DNS filtering profile on the phone.
 
 ### The NAS cannot test its own fakecloud address
 

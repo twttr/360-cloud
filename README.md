@@ -20,7 +20,7 @@ app can control the robot through the local cloud.
 
 ## Requirements
 
-- A Docker host with Compose and macvlan support, such as a UGREEN NAS
+- A Docker host with Compose and macvlan support, such as a NAS or Linux server
 - An unused LAN IP for the container
 - A publicly trusted TLS certificate and private key
 - Router DNS overrides for the 360 cloud hostnames
@@ -76,13 +76,14 @@ certificate renewal, command injection, troubleshooting, and rollback.
 
 ## Official app login
 
-Temporarily disable the 360 DNS redirection and any separate NextDNS profile on
-the phone, then log in to the real service. Re-enable Tailscale afterward. The
-app's current `pushKey` and SID are stored locally in `fakecloud/data/state.json`
-and are required to encrypt status and map updates correctly.
+Temporarily disable the 360 DNS redirection and any separate DNS filtering
+profile on the phone, then log in to the real service. Re-enable Tailscale
+afterward. The app's current `pushKey` and SID are stored locally in
+`fakecloud/data/state.json` and are required to encrypt status and map updates
+correctly.
 
 ## Privacy
 
-The repository excludes robot/app state, account credentials, NextDNS tokens,
+The repository excludes robot/app state, account and DNS provider credentials,
 certificates, private keys, captures, and logs. Keep `fakecloud/data/`, `.env`,
 `*.crt`, and `*.key` private.
