@@ -98,14 +98,17 @@ Open `https://<nas>.<tailnet>.ts.net/pwa/` through Tailscale. The PWA provides
 live status, battery, cleaning metrics, and an interactive map with room names,
 the robot's live position, and its cleaning trail. Rooms can be selected in
 cleaning order for a selective clean. Consumables, whole-home start, pause, dock,
-find-robot, and a local history of the last 100 completed runs are also included.
-Map updates arrive automatically and new trail segments are drawn with a short
-animation. To import existing runs, temporarily add `/clean/record/getList` to
-`relay_paths` in `data/config.json`, then open Cleaning history in the official
-app. Successful responses are merged into local history by cleaning ID. The
-responsive layout supports phone and desktop screens; the map always fits the
-available space and can be panned. On iOS, use **Share → Add to Home Screen** to
-install it.
+find-robot, quiet/auto/strong/max suction controls, and a local history of the
+last 100 completed runs are also included. Map updates arrive automatically and
+new trail segments are drawn with a short animation. Select a history run to open
+its map and replay its trail. New runs retain their maps locally. To import
+existing runs, temporarily add `/clean/record/getList` to `relay_paths` in
+`data/config.json`, then open Cleaning history in the official app. Successful
+responses are merged into local history by cleaning ID. This also stores the
+app session cookie locally so the PWA can download older recordings on demand.
+The responsive layout supports phone and desktop screens; the map always fits
+the available space and can be panned. On iOS, use **Share → Add to Home Screen**
+to install it.
 
 Set `PWA_TOKEN` before using it. The token is exchanged for an HTTP-only,
 Secure, same-site cookie. Static app files are public; status, events, and
@@ -113,8 +116,11 @@ commands require authentication. The browser API is under `/pwa/api/`:
 
 - `GET /status`: current status, cleaning trail, and consumables
 - `GET /history`: up to 50 most recent completed cleaning runs
+- `GET /history/detail?id=<record-id>`: map and trail for one run, downloaded
+  from the vendor on first access when necessary
 - `POST /command` with `{"action":"start|pause|dock|find"}`: whitelisted
   robot commands
+- `POST /power` with `{"mode":"quiet|auto|strong|max"}`: suction control
 - `POST /clean-rooms` with `{"roomIds":[2,0,1]}`: clean valid rooms in the
   supplied order. Command `26100` starts cleaning; the robot retrieves the
   selected room configuration from `/clean/record/getAreaSetting`

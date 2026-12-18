@@ -51,7 +51,7 @@ import struct
 import threading
 import time
 import urllib.request
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, urlencode
 
 D = os.path.dirname(os.path.abspath(__file__))
 
@@ -472,6 +472,7 @@ PWA_COMMANDS = {
     "dock": ("21012", {"cmd": "start"}),
     "find": ("21020", {"ctrlCode": 3010}),
 }
+PWA_POWER_MODES = {"quiet", "auto", "strong", "max"}
 PWA_STATIC = {
     "": ("index.html", "text/html; charset=utf-8"),
     "index.html": ("index.html", "text/html; charset=utf-8"),
@@ -506,6 +507,11 @@ def update_cleaning_history(status):
     history = STATE.setdefault("history", [])
     if any(record.get("id") == record_id for record in history):
         return
+    try:
+        with open(MAP_FILE) as f:
+            map_document = json.load(f)
+    except (FileNotFoundError, ValueError):
+        map_document = None
     history.append({
         "id": record_id,
         "startedAt": started_at,
@@ -514,6 +520,7 @@ def update_cleaning_history(status):
         "cleanTime": duration,
         "mode": previous.get("lastSubMode") or previous.get("subMode"),
         "track": track.get("points", []),
+        "map": map_document,
     })
     del history[:-100]
     STATE["history_updated_at"] = int(time.time() * 1000)
@@ -573,6 +580,75 @@ def load_cloud_history():
         pass
     except (OSError, ValueError, AttributeError) as error:
         log(f"cloud history import failed: {error!r}")
+
+
+def find_history_record(record_id):
+    if not isinstance(record_id, str) or len(record_id) > 200:
+        return None
+    return next((record for record in STATE.get("history", [])
+                 if record.get("id") == record_id), None)
+
+
+def import_cloud_record(payload, clean_id=""):
+    data = payload.get("data") if isinstance(payload, dict) else None
+    cloud_record = data.get("record") if isinstance(data, dict) else None
+    if not isinstance(cloud_record, dict):
+        return None
+    clean_id = cloud_record.get("cleanId") or clean_id
+    if not clean_id:
+        return None
+    record = next((item for item in STATE.get("history", [])
+                   if item.get("id", "").rsplit(":", 1)[0] == clean_id), None)
+    if record is None:
+        return None
+    points = cloud_record.get("posArray")
+    track = []
+    if isinstance(points, list):
+        for point in points[:10000]:
+            if (isinstance(point, list) and len(point) >= 2
+                    and all(isinstance(value, (int, float)) and not isinstance(value, bool)
+                            and math.isfinite(value) for value in point[:2])):
+                track.append(point[:2])
+    map_document = copy.deepcopy(cloud_record)
+    map_document.pop("posArray", None)
+    map_document["cleanId"] = clean_id
+    if map_document.get("map") and map_document.get("width") and map_document.get("height"):
+        record["map"] = map_document
+        record["track"] = track
+    if isinstance(cloud_record.get("start"), (int, float)):
+        record["startedAt"] = int(cloud_record["start"] * 1000)
+    if isinstance(cloud_record.get("end"), (int, float)):
+        record["endedAt"] = int(cloud_record["end"] * 1000)
+    if isinstance(cloud_record.get("sweep"), (int, float)):
+        record["cleanArea"] = cloud_record["sweep"]
+    if isinstance(cloud_record.get("cleanTime"), (int, float)):
+        record["cleanTime"] = cloud_record["cleanTime"]
+    save_state()
+    pwa_publish()
+    log(f"   -> imported recording {clean_id} with {len(track)} trail point(s)")
+    return record
+
+
+def fetch_cloud_record(record):
+    if not STATE.get("app_cookie"):
+        raise ValueError("Open Cleaning history in the official app once to enable recording downloads")
+    clean_id = record["id"].rsplit(":", 1)[0]
+    common = STATE.get("app_request_params") or {}
+    params = {key: common[key] for key in ("countryId", "from", "lang", "mcc")
+              if isinstance(common.get(key), str)}
+    params.update({"devType": "3", "sn": ROBOT_SN, "cleanId": clean_id,
+                   "taskid": secrets.token_hex(16)})
+    headers = {"host": "q.smart.360.cn", "cookie": STATE["app_cookie"],
+               "content-length": "0"}
+    status, _, body = relay_http("GET", "/clean/record/getOne?" + urlencode(params),
+                                 headers, b"", "pwa-history")
+    payload = json.loads(body)
+    if status != 200 or payload.get("errno") != 0:
+        raise ValueError(payload.get("errmsg") or "The recording could not be downloaded")
+    imported = import_cloud_record(payload, clean_id)
+    if not imported or not imported.get("map"):
+        raise ValueError("This cleaning run has no saved map")
+    return imported
 
 
 def update_track(status):
@@ -776,9 +852,24 @@ def pwa_handle_http(conn, method, path, headers, body, peer):
                 send_robot_command("21015", {}, usid="pwa")
             return json_response(200, pwa_snapshot())
         if clean_path == "/pwa/api/history" and method in ("GET", "HEAD"):
-            history = [{key: value for key, value in record.items() if key != "track"}
+            history = [{key: value for key, value in record.items()
+                        if key not in ("track", "map")}
                        for record in reversed(STATE.get("history", [])[-50:])]
             return json_response(200, {"history": history})
+        if clean_path == "/pwa/api/history/detail" and method in ("GET", "HEAD"):
+            record_id = parse_qs(path.partition("?")[2]).get("id", [""])[0]
+            record = find_history_record(record_id)
+            if record is None:
+                return json_response(404, {"error": "Cleaning run not found"})
+            if not record.get("map"):
+                if not STATE.get("app_cookie"):
+                    return json_response(409, {
+                        "error": "Open Cleaning history in the official app once to enable recording downloads"})
+                try:
+                    record = fetch_cloud_record(record)
+                except (ValueError, AttributeError) as error:
+                    return json_response(502, {"error": str(error)})
+            return json_response(200, record)
         if clean_path == "/pwa/api/command" and method == "POST":
             try:
                 action = json.loads(body or b"{}").get("action")
@@ -791,6 +882,19 @@ def pwa_handle_http(conn, method, path, headers, body, peer):
             if not send_robot_command(info_type, data, usid="pwa", taskid=taskid):
                 return json_response(503, {"error": "Command could not be sent"})
             return json_response(202, {"accepted": True, "taskid": taskid})
+        if clean_path == "/pwa/api/power" and method == "POST":
+            try:
+                mode = json.loads(body or b"{}").get("mode")
+            except (ValueError, AttributeError):
+                mode = None
+            if mode not in PWA_POWER_MODES:
+                return json_response(400, {"error": "Unknown suction mode"})
+            if not ROBOT_PUSH.get("conn"):
+                return json_response(409, {"error": "Robot is offline"})
+            taskid = secrets.token_hex(8)
+            if not send_robot_command("21022", {"cmd": mode}, usid="pwa", taskid=taskid):
+                return json_response(503, {"error": "Command could not be sent"})
+            return json_response(202, {"accepted": True, "taskid": taskid, "mode": mode})
         if clean_path == "/pwa/api/clean-rooms" and method == "POST":
             try:
                 room_ids = json.loads(body or b"{}").get("roomIds")
@@ -1201,10 +1305,24 @@ def relay_http(method, path, headers, body, peer):
                 pass
         ts.close()
         if path.startswith("/clean/record/getList"):
+            cookie = headers.get("cookie", "")
+            if cookie and len(cookie) <= 8192:
+                STATE["app_cookie"] = cookie
+                query = parse_qs(path.partition("?")[2])
+                STATE["app_request_params"] = {
+                    key: query[key][0] for key in ("countryId", "from", "lang", "mcc")
+                    if query.get(key)}
+                save_state()
             try:
                 import_cloud_history(json.loads(rbody))
             except (ValueError, AttributeError) as error:
                 log(f"   cloud history import failed: {error!r}")
+        if path.startswith("/clean/record/getOne"):
+            try:
+                clean_id = parse_qs(path.partition("?")[2]).get("cleanId", [""])[0]
+                import_cloud_record(json.loads(rbody), clean_id)
+            except (ValueError, AttributeError) as error:
+                log(f"   cloud recording import failed: {error!r}")
         if path.startswith("/common/user/login"):
             try:
                 login_data = json.loads(rbody).get("data", {})

@@ -3,10 +3,14 @@ const loginView = document.querySelector("#login-view");
 const loginForm = document.querySelector("#login-form");
 const loginError = document.querySelector("#login-error");
 const commandButtons = [...document.querySelectorAll("[data-action]")];
+const powerButtons = [...document.querySelectorAll("[data-power]")];
 const connectionNote = document.querySelector("#connection-note");
 const toast = document.querySelector("#toast");
 const lifetimes = { mainBrush: 300, sideBrush: 200, filter: 150 };
 const vacuumMap = new VacuumMap(document.querySelector("#map-canvas"), toggleRoom);
+const historyMap = new VacuumMap(document.querySelector("#history-map-canvas"));
+const historyDialog = document.querySelector("#history-dialog");
+let activeHistory;
 let selectedRooms = [];
 let roomSelectionMode = false;
 let eventSource;
@@ -225,8 +229,11 @@ async function loadHistory() {
       dateStyle: "medium", timeStyle: "short"
     });
     history.forEach(record => {
-      const item = document.createElement("article");
+      const item = document.createElement("button");
+      item.type = "button";
       item.className = "history-item";
+      item.setAttribute("aria-label", `Open cleaning map from ${formatter.format(new Date(record.startedAt))}`);
+      item.addEventListener("click", () => openHistory(record.id, item));
       const details = document.createElement("div");
       const date = document.createElement("time");
       date.dateTime = new Date(record.startedAt).toISOString();
@@ -249,6 +256,32 @@ async function loadHistory() {
     if (error.status === 401) showLogin("Your session has expired. Enter the access token again.");
   } finally {
     historyLoading = false;
+  }
+}
+
+async function openHistory(recordId, button) {
+  button.disabled = true;
+  try {
+    const detail = await api(`api/history/detail?id=${encodeURIComponent(recordId)}`);
+    activeHistory = detail;
+    const track = Array.isArray(detail.track) ? detail.track : [];
+    const date = new Date(detail.startedAt);
+    document.querySelector("#history-dialog-title").textContent = new Intl.DateTimeFormat(undefined, {
+      dateStyle: "medium", timeStyle: "short"
+    }).format(date);
+    document.querySelector("#history-dialog-area").textContent = area(detail.cleanArea);
+    document.querySelector("#history-dialog-time").textContent = duration(detail.cleanTime, true);
+    historyMap.setData(detail.map);
+    historyMap.updateStatus({ pos: track.at(-1) }, []);
+    historyMap.updateStatus({ pos: track.at(-1) }, track);
+    document.querySelector("#history-replay").disabled = track.length < 2;
+    historyDialog.showModal();
+    historyMap.fit();
+  } catch (error) {
+    if (error.status === 401) showLogin("Your session has expired. Enter the access token again.");
+    else showToast(error.message);
+  } finally {
+    button.disabled = false;
   }
 }
 
@@ -278,6 +311,14 @@ function render(snapshot) {
   }
   commandButtons.forEach(button => {
     button.disabled = !online || commandPending;
+  });
+  const power = status.workNoisy;
+  const knownPower = powerButtons.some(button => button.dataset.power === power);
+  document.querySelector("#power-current").textContent = knownPower
+    ? `${power[0].toUpperCase()}${power.slice(1)}` : "Not reported";
+  powerButtons.forEach(button => {
+    button.disabled = !online || commandPending;
+    button.setAttribute("aria-pressed", String(button.dataset.power === power));
   });
   document.querySelector("#room-clean").disabled = !online || commandPending || selectedRooms.length === 0;
 }
@@ -343,8 +384,42 @@ document.querySelector("#room-clean").addEventListener("click", async () => {
     updateRoomControls();
   }
 });
+powerButtons.forEach(button => {
+  button.addEventListener("click", async () => {
+    const mode = button.dataset.power;
+    commandPending = true;
+    if (latestSnapshot) render(latestSnapshot);
+    try {
+      await api("api/power", { method: "POST", body: JSON.stringify({ mode }) });
+      showToast(`Suction set to ${mode[0].toUpperCase()}${mode.slice(1)}`);
+    } catch (error) {
+      if (error.status === 401) showLogin("Your session has expired. Enter the access token again.");
+      else showToast(error.message);
+    } finally {
+      commandPending = false;
+      if (latestSnapshot) render(latestSnapshot);
+    }
+  });
+});
+
+document.querySelector("#history-close").addEventListener("click", () => historyDialog.close());
+document.querySelector("#history-replay").addEventListener("click", () => {
+  if (!activeHistory) return;
+  const track = activeHistory.track || [];
+  historyMap.updateStatus({ pos: track.at(-1) }, []);
+  requestAnimationFrame(() => historyMap.updateStatus({ pos: track.at(-1) }, track));
+});
+historyDialog.addEventListener("close", () => {
+  if (historyMap.trackAnimation?.frame) cancelAnimationFrame(historyMap.trackAnimation.frame);
+  historyMap.trackAnimation = null;
+});
+historyDialog.addEventListener("click", event => {
+  if (event.target === historyDialog) historyDialog.close();
+});
+
 window.addEventListener("resize", () => {
   if (!document.querySelector("#map-view").hidden) vacuumMap.fit();
+  if (historyDialog.open) historyMap.fit();
 });
 
 loginForm.addEventListener("submit", async event => {

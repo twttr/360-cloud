@@ -129,6 +129,18 @@
             <span>Dock</span>
           </button>
         </div>
+        <div class="power-card">
+          <div class="power-heading">
+            <strong>Suction power</strong>
+            <span id="power-current">Waiting for status</span>
+          </div>
+          <div class="power-options" role="group" aria-label="Suction power">
+            <button type="button" data-power="quiet" aria-pressed="false" disabled>Quiet</button>
+            <button type="button" data-power="auto" aria-pressed="false" disabled>Auto</button>
+            <button type="button" data-power="strong" aria-pressed="false" disabled>Strong</button>
+            <button type="button" data-power="max" aria-pressed="false" disabled>Max</button>
+          </div>
+        </div>
         <button class="find-button" data-action="find" type="button" disabled>
           <span aria-hidden="true">◎</span> Find my robot
         </button>
@@ -175,6 +187,23 @@
     </main>
   </div>
 
+  <dialog id="history-dialog" class="history-dialog" aria-labelledby="history-dialog-title">
+    <div class="history-dialog-heading">
+      <div>
+        <p class="eyebrow">CLEANING RECORDING</p>
+        <h2 id="history-dialog-title">Cleaning run</h2>
+      </div>
+      <button id="history-close" class="history-close" type="button" aria-label="Close history map">×</button>
+    </div>
+    <div class="history-dialog-metrics">
+      <span id="history-dialog-area"></span>
+      <span id="history-dialog-time"></span>
+    </div>
+    <div class="history-map-view">
+      <canvas id="history-map-canvas" role="img" aria-label="Recorded cleaning map and animated trail. Drag to pan."></canvas>
+    </div>
+    <button id="history-replay" class="primary-button" type="button">Replay cleaning trail</button>
+  </dialog>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
   <script src="map.js" defer></script>
   <script src="app.js" defer></script>
