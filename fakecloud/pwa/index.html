@@ -223,17 +223,26 @@
         </div>
         <div class="consumables-card">
           <div class="consumable" data-part="mainBrush">
-            <div class="consumable-heading"><span>Main brush</span><strong>—</strong></div>
+            <div class="consumable-heading"><span>Main brush</span><strong>—</strong>
+              <button class="consumable-reset" type="button" data-reset-part="mainBrush"
+                      aria-label="Reset main brush lifetime" disabled>Reset</button>
+            </div>
             <progress max="100" value="0" aria-label="Main brush remaining"></progress>
             <span class="consumable-time">Waiting for report</span>
           </div>
           <div class="consumable" data-part="sideBrush">
-            <div class="consumable-heading"><span>Side brush</span><strong>—</strong></div>
+            <div class="consumable-heading"><span>Side brush</span><strong>—</strong>
+              <button class="consumable-reset" type="button" data-reset-part="sideBrush"
+                      aria-label="Reset side brush lifetime" disabled>Reset</button>
+            </div>
             <progress max="100" value="0" aria-label="Side brush remaining"></progress>
             <span class="consumable-time">Waiting for report</span>
           </div>
           <div class="consumable" data-part="filter">
-            <div class="consumable-heading"><span>Filter</span><strong>—</strong></div>
+            <div class="consumable-heading"><span>Filter</span><strong>—</strong>
+              <button class="consumable-reset" type="button" data-reset-part="filter"
+                      aria-label="Reset filter lifetime" disabled>Reset</button>
+            </div>
             <progress max="100" value="0" aria-label="Filter remaining"></progress>
             <span class="consumable-time">Waiting for report</span>
           </div>

@@ -479,6 +479,7 @@ PWA_COMMANDS = {
     "find": ("21020", {"ctrlCode": 3010}),
 }
 PWA_POWER_MODES = {"quiet", "auto", "strong", "max"}
+PWA_CONSUMABLE_PARTS = {"mainBrush", "sideBrush", "filter"}
 PWA_SETTINGS = {
     "volume": "setVolume",
     "led": "setledswitch",
@@ -1455,6 +1456,19 @@ def pwa_handle_http(conn, method, path, headers, body, peer):
                 return json_response(503, {"error": "Command could not be sent"})
             return json_response(202, {"accepted": True, "taskid": taskid,
                                        "setting": setting, "value": value})
+        if clean_path == "/pwa/api/consumables/reset" and method == "POST":
+            try:
+                part = json.loads(body or b"{}").get("part")
+            except (ValueError, AttributeError):
+                part = None
+            if not isinstance(part, str) or part not in PWA_CONSUMABLE_PARTS:
+                return json_response(400, {"error": "Unknown consumable part"})
+            if not ROBOT_PUSH.get("conn"):
+                return json_response(409, {"error": "Robot is offline"})
+            taskid = secrets.token_hex(8)
+            if not send_robot_command("21016", {part: 0}, usid="pwa", taskid=taskid):
+                return json_response(503, {"error": "Command could not be sent"})
+            return json_response(202, {"accepted": True, "part": part, "taskid": taskid})
         if clean_path == "/pwa/api/remote" and method == "POST":
             try:
                 request = json.loads(body or b"{}")

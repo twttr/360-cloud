@@ -5,6 +5,7 @@ const loginError = document.querySelector("#login-error");
 const commandButtons = [...document.querySelectorAll("[data-action]")];
 const powerButtons = [...document.querySelectorAll("[data-power]")];
 const settingButtons = [...document.querySelectorAll("[data-setting]")];
+const resetButtons = [...document.querySelectorAll("[data-reset-part]")];
 const remoteDirectionButtons = [...document.querySelectorAll("[data-remote]")];
 const volumeInput = document.querySelector("#volume");
 const volumeValue = document.querySelector("#volume-value");
@@ -40,6 +41,7 @@ let eventSource;
 let toastTimer;
 let latestSnapshot;
 let commandPending = false;
+let resetPending = null;
 let remoteSession;
 let remoteDirection;
 let remoteMoveTimer;
@@ -156,6 +158,9 @@ function relativeTime(timestamp) {
 function updateConsumables(consumables) {
   Object.entries(lifetimes).forEach(([part, lifetimeHours]) => {
     const row = document.querySelector(`[data-part="${part}"]`);
+    const resetButton = row.querySelector("[data-reset-part]");
+    resetButton.disabled = !latestSnapshot?.online || commandPending || resetPending !== null;
+    resetButton.textContent = resetPending === part ? "Resetting…" : "Reset";
     const seconds = number(consumables[part]);
     if (seconds === null) return;
     const remainingHours = Math.max(0, seconds / 3600);
@@ -1129,6 +1134,30 @@ volumeInput.addEventListener("change", () => sendDeviceSetting("volume", Number(
 settingButtons.forEach(button => {
   button.addEventListener("click", () => {
     sendDeviceSetting(button.dataset.setting, button.getAttribute("aria-pressed") === "true" ? 0 : 1);
+  });
+});
+
+resetButtons.forEach(button => {
+  button.addEventListener("click", async () => {
+    const part = button.dataset.resetPart;
+    const name = button.closest(".consumable").querySelector(".consumable-heading > span").textContent;
+    if (!window.confirm(`Reset the ${name.toLowerCase()} lifetime? Use this after replacing or cleaning the part.`)) {
+      return;
+    }
+    commandPending = true;
+    resetPending = part;
+    if (latestSnapshot) render(latestSnapshot);
+    try {
+      await api("api/consumables/reset", { method: "POST", body: JSON.stringify({ part }) });
+      showToast(`${name} reset requested`);
+    } catch (error) {
+      if (error.status === 401) showLogin("Your session has expired. Enter the access token again.");
+      else showToast(error.message);
+    } finally {
+      commandPending = false;
+      resetPending = null;
+      if (latestSnapshot) render(latestSnapshot);
+    }
   });
 });
 

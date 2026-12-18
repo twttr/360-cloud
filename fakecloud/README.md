@@ -99,8 +99,9 @@ rewrite `q.smart.360.cn`, `smart.360.cn`, `mdm.openapi.360.cn`, and
 Open `https://<nas>.<tailnet>.ts.net/pwa/` through Tailscale. The PWA provides
 live status, battery, cleaning metrics, and an interactive map with room names,
 the robot's live position, and its cleaning trail. Rooms can be selected in
-cleaning order for a selective clean. Consumables, whole-home start, pause, dock,
-find-robot, quiet/auto/strong/max suction controls, voice volume, LED, carpet
+cleaning order for a selective clean. Consumable remaining-life estimates and
+lifetime resets, whole-home start, pause, dock, find-robot, quiet/auto/strong/max
+suction controls, voice volume, LED, carpet
 boost, gentle wall-following settings, and a local history of the
 last 100 completed runs are also included. Map updates arrive automatically and
 new trail segments are drawn with a short animation. Select a history run to open
@@ -141,6 +142,9 @@ commands require authentication. The browser API is under `/pwa/api/`:
 - `POST /settings` with `{"setting":"volume|led|carpetBoost|softAlongWall","value":0}`:
   device settings through command `21024`; volume accepts integers 0–10 and the
   other settings accept `0` or `1`
+- `POST /consumables/reset` with `{"part":"mainBrush|sideBrush|filter"}`: reset
+  one part's lifetime through command `21016`; the next robot report refreshes
+  the displayed estimate
 - `POST /remote`: `start` issues command `21026`, stops charging if needed, opens
   the returned local UDP endpoint, and returns a session ID;
   `move` accepts `forward`, `left`, or `right` through UDP `21020`; `release` sends
