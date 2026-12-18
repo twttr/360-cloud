@@ -99,7 +99,10 @@
       <section class="section-block map-section" aria-labelledby="map-title">
         <div class="section-heading">
           <h2 id="map-title">Live map</h2>
-          <span>Updates automatically</span>
+          <div class="section-actions">
+            <span>Updates automatically</span>
+            <button id="map-view-toggle" class="map-view-toggle" type="button" aria-pressed="false">3D view</button>
+          </div>
         </div>
         <div class="map-card">
           <div id="map-empty" class="map-empty">
@@ -108,6 +111,14 @@
           </div>
           <div id="map-view" class="map-view" hidden>
             <canvas id="map-canvas" role="img" aria-label="Vacuum map with room names, cleaning trail, and live robot position. Drag to pan."></canvas>
+          </div>
+          <div id="map-3d-view" class="map-view" hidden>
+            <canvas id="map-3d-canvas" role="img" aria-label="Interactive three-dimensional vacuum map. Drag to orbit, scroll to zoom, and double-click to follow the robot."></canvas>
+            <div class="map-3d-toolbar">
+              <button id="map-3d-follow" type="button" aria-pressed="false">Follow robot</button>
+              <button id="map-3d-reset" type="button">Reset view</button>
+            </div>
+            <span class="map-3d-help">Drag to orbit · Pinch or scroll to zoom · Double-click to follow</span>
           </div>
         </div>
         <p id="map-note" class="map-note" aria-live="polite"></p>
@@ -585,6 +596,7 @@
   </dialog>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
   <script src="map.js" defer></script>
+  <script src="map3d.js" defer></script>
   <script src="app.js" defer></script>
 </body>
 </html>

@@ -31,6 +31,8 @@ const geometryDialog = document.querySelector("#room-geometry-dialog");
 const savedMapsDialog = document.querySelector("#saved-maps-dialog");
 const themeToggle = document.querySelector("#theme-toggle");
 const themedMaps = [vacuumMap, historyMap, scheduleMap, restrictionMap, geometryMap];
+let vacuumMap3D;
+let map3DEnabled = false;
 
 function syncTheme() {
   const preference = window.vacuumTheme.preference;
@@ -40,6 +42,7 @@ function syncTheme() {
   themeToggle.setAttribute("aria-label", `Theme: ${label}. Activate for ${next} theme.`);
   themeToggle.title = `Theme: ${label} · Click for ${next}`;
   themedMaps.forEach(map => map.setTheme(window.vacuumTheme.theme));
+  if (vacuumMap3D) vacuumMap3D.setTheme(window.vacuumTheme.theme);
 }
 
 themeToggle.addEventListener("click", () => window.vacuumTheme.cycle());
@@ -70,7 +73,11 @@ function renderRoute() {
   });
   document.querySelector("#device-overview").hidden = view !== "device" || Boolean(panel);
   devicePanels.forEach(item => { item.hidden = view !== "device" || item.dataset.deviceView !== panel; });
-  if (view === "clean") requestAnimationFrame(() => vacuumMap.fit());
+  if (view === "clean") requestAnimationFrame(() => {
+    if (map3DEnabled && vacuumMap3D) vacuumMap3D.start();
+    else vacuumMap.fit();
+  });
+  if (view !== "clean" && vacuumMap3D) vacuumMap3D.stop();
   if (view !== "clean" && remoteSession) toggleRemoteControl();
   window.scrollTo({ top: 0, behavior: "instant" });
 }
@@ -247,11 +254,47 @@ function hasCleaningTarget() {
   return cleaningMode === "rooms" ? selectedRooms.length > 0 : Boolean(selectedZone);
 }
 
+function update3DFollowButton(following) {
+  const button = document.querySelector("#map-3d-follow");
+  button.setAttribute("aria-pressed", String(following));
+  button.textContent = following ? "Following robot" : "Follow robot";
+}
+
+function setMap3D(enabled) {
+  if (enabled) {
+    try {
+      if (!vacuumMap3D) {
+        vacuumMap3D = new VacuumMap3D(document.querySelector("#map-3d-canvas"), update3DFollowButton);
+        vacuumMap3D.setTheme(window.vacuumTheme.theme);
+      }
+      if (vacuumMap.document) vacuumMap3D.setData(vacuumMap.document);
+      else throw new Error("Wait for the robot to send a map first");
+      vacuumMap3D.updateStatus(latestSnapshot?.status, latestSnapshot?.track);
+    } catch (error) {
+      showToast(error.message);
+      return;
+    }
+  }
+  map3DEnabled = enabled;
+  document.querySelector("#map-view-toggle").textContent = enabled ? "2D view" : "3D view";
+  document.querySelector("#map-view-toggle").setAttribute("aria-pressed", String(enabled));
+  document.querySelector("#map-view").hidden = enabled || !vacuumMap.document;
+  document.querySelector("#map-3d-view").hidden = !enabled;
+  if (enabled) {
+    vacuumMap3D.start();
+    document.querySelector("#map-note").textContent = "3D view · Drag to orbit · Double-click to follow the robot";
+  } else {
+    if (vacuumMap3D) vacuumMap3D.stop();
+    vacuumMap.fit();
+  }
+  updateRoomControls();
+}
+
 function updateRoomControls() {
   const rooms = vacuumMap.getRooms();
   const available = new Set(rooms.map(room => room.id));
   selectedRooms = selectedRooms.filter(id => available.has(id));
-  document.querySelector("#room-controls").hidden = rooms.length === 0;
+  document.querySelector("#room-controls").hidden = rooms.length === 0 || map3DEnabled;
   document.querySelector("#room-selection").hidden = !cleaningMode;
   ["room", "zone", "spot"].forEach(mode => {
     document.querySelector(`#${mode}-select-toggle`).setAttribute(
@@ -311,8 +354,9 @@ function updateRoomControls() {
     zone: "Drag on the map to draw a cleaning zone",
     spot: "Tap a location to place a 1.5 × 1.5 m cleaning spot"
   };
-  document.querySelector("#map-note").textContent = notes[cleaningMode]
-    || "Choose Rooms, Draw zone, or Spot for targeted cleaning · Drag to pan";
+  document.querySelector("#map-note").textContent = map3DEnabled
+    ? "3D view · Drag to orbit · Double-click to follow the robot"
+    : notes[cleaningMode] || "Choose Rooms, Draw zone, or Spot for targeted cleaning · Drag to pan";
 }
 
 function zoneDimensions(zone) {
@@ -365,9 +409,14 @@ async function loadMap() {
     const preserveView = previous && previous.mapId === documentData.mapId
       && previous.cleanId === documentData.cleanId;
     document.querySelector("#map-empty").hidden = true;
-    document.querySelector("#map-view").hidden = false;
+    document.querySelector("#map-view").hidden = map3DEnabled;
+    document.querySelector("#map-3d-view").hidden = !map3DEnabled;
     vacuumMap.setData(documentData, Boolean(preserveView));
     vacuumMap.updateStatus(latestSnapshot?.status, latestSnapshot?.track);
+    if (map3DEnabled && vacuumMap3D) {
+      vacuumMap3D.setData(documentData, true);
+      vacuumMap3D.updateStatus(latestSnapshot?.status, latestSnapshot?.track);
+    }
     loadedMapAt = latestSnapshot?.mapUpdatedAt || Date.now();
     note.textContent = "Tap a room for selective cleaning · Drag to pan";
     updateRoomControls();
@@ -1013,6 +1062,7 @@ function render(snapshot) {
   document.querySelector("#total-time").textContent = duration(status.allTime, true);
   updateConsumables(snapshot.consumables || {});
   vacuumMap.updateStatus(status, snapshot.track);
+  if (map3DEnabled && vacuumMap3D) vacuumMap3D.updateStatus(status, snapshot.track);
   if (!mapRequested || (snapshot.mapUpdatedAt && snapshot.mapUpdatedAt !== loadedMapAt)) {
     loadMap();
   }
@@ -1171,6 +1221,17 @@ document.querySelector("#schedule-map-clear").addEventListener("click", () => {
 document.querySelector("#schedule-map-apply").addEventListener("click", applyScheduleMapSelection);
 scheduleDialog.addEventListener("click", event => {
   if (event.target === scheduleDialog) scheduleDialog.close();
+});
+
+document.querySelector("#map-view-toggle").addEventListener("click", () => setMap3D(!map3DEnabled));
+document.querySelector("#map-3d-follow").addEventListener("click", () => {
+  if (vacuumMap3D) vacuumMap3D.setFollow(!vacuumMap3D.follow);
+});
+document.querySelector("#map-3d-reset").addEventListener("click", () => {
+  if (vacuumMap3D) vacuumMap3D.resetView();
+});
+window.addEventListener("resize", () => {
+  if (map3DEnabled && vacuumMap3D) vacuumMap3D.requestRender();
 });
 
 document.querySelector("#room-select-toggle").addEventListener("click", () => setCleaningMode("rooms"));
@@ -1368,6 +1429,8 @@ async function toggleRemoteControl() {
   try {
     const response = await api("api/remote", { method: "POST", body: JSON.stringify({ action: "start" }) });
     remoteSession = response.session;
+    setMap3D(true);
+    if (map3DEnabled && vacuumMap3D) vacuumMap3D.setFollow(true);
     showToast("Remote control active");
   } catch (error) {
     if (error.status === 401) showLogin("Your session has expired. Enter the access token again.");

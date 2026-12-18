@@ -1,9 +1,10 @@
-const CACHE = "360-local-v30";
+const CACHE = "360-local-v31";
 const SHELL = [
   "./",
   "./index.html",
   "./app.js",
   "./map.js",
+  "./map3d.js",
   "./theme.js",
   "./styles.css",
   "./manifest.webmanifest",

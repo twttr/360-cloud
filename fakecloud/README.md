@@ -126,7 +126,10 @@ restarts, and report their last result in the PWA. Manual remote control support
 press-and-hold forward, left, and right movement using the robot's local UDP
 `21020` protocol at 200 ms intervals, with release-to-stop, keyboard arrows, and a
 server-side watchdog. It falls back to cloud-relayed `21037` commands when UDP replies
-are unavailable.
+are unavailable. An optional dependency-free WebGL view renders the occupancy map as
+extruded floors and walls, with a live robot model, orbit/zoom controls, and a follow
+camera. Starting remote mode opens this 3D view automatically; the 2D editor remains
+available through the view toggle.
 Starting remote mode stops charging when necessary, and UDP position replies update
 the live map. Daily do-not-disturb hours use commands `21001`/`21002`, preserve
 active cleaning timers, and accept overnight ranges. Additional fall-detection,
