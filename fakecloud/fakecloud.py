@@ -2590,6 +2590,7 @@ HTTP_METHODS = (b"GET ", b"POST", b"PUT ", b"HEAD", b"DELE", b"OPTI")
 def make_ssl_ctx():
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     ctx.load_cert_chain(CERT, KEY)
+    ctx.sni_callback = lambda sock, name, _: log(f"TLS SNI {name!r} from {sock.getpeername()[0]}:{sock.getpeername()[1]}")
     return ctx
 
 
