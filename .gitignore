@@ -21,6 +21,12 @@ fakecloud/*
 !fakecloud/pwa/*
 !fakecloud/provision.py
 !fakecloud/tailnet-dnat.sh
+!hacs.json
+!custom_components
+custom_components/*
+!custom_components/s360_local
+!custom_components/s360_local/**
+custom_components/s360_local/__pycache__/
 
 # Local state, credentials, certificates, and private keys stay untracked.
 fakecloud/data/

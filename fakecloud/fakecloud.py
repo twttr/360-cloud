@@ -1060,6 +1060,33 @@ def remote_control_watchdog():
         time.sleep(0.2)
 
 
+def remember_room_names(map_id, area_setting):
+    if not isinstance(map_id, int) or isinstance(map_id, bool) or map_id < 0:
+        return
+    rooms = area_setting.get("value") if isinstance(area_setting, dict) else None
+    if not isinstance(rooms, list):
+        return
+    names = {str(room["id"]): room["name"] for room in rooms
+             if isinstance(room, dict) and isinstance(room.get("id"), int)
+             and isinstance(room.get("name"), str)}
+    STATE.setdefault("room_names", {})[str(map_id)] = names
+    save_state()
+
+
+def persistent_room_names(map_id):
+    if not isinstance(map_id, int) or isinstance(map_id, bool) or map_id < 0:
+        return {}
+    saved = STATE.get("room_names", {})
+    if str(map_id) in saved:
+        return saved[str(map_id)]
+    pending = STATE.get("room_cleaning") or {}
+    area_setting = pending.get("areaSetting") or {}
+    if area_setting.get("mapId") == map_id:
+        remember_room_names(map_id, area_setting)
+        return STATE.get("room_names", {}).get(str(map_id), {})
+    return {}
+
+
 def load_map_document():
     with open(MAP_FILE) as f:
         document = json.load(f)
@@ -1068,6 +1095,13 @@ def load_map_document():
     if (pending.get("cleanId") == str(clean_id)
             and isinstance(pending.get("areaSetting"), dict)):
         document["smartArea"] = pending["areaSetting"]
+    names = persistent_room_names(document.get("mapId"))
+    smart_area = document.get("smartArea")
+    rooms = smart_area.get("value") if isinstance(smart_area, dict) else None
+    if names and isinstance(rooms, list):
+        for room in rooms:
+            if isinstance(room, dict) and str(room.get("id")) in names:
+                room["name"] = names[str(room["id"])]
     return document
 
 
@@ -1669,6 +1703,9 @@ def prepare_quiet_hours(request):
 def pwa_authenticated(headers):
     if len(PWA_TOKEN) < 16:
         return False
+    scheme, separator, token = headers.get("authorization", "").partition(" ")
+    if separator and scheme.lower() == "bearer" and secrets.compare_digest(token, PWA_TOKEN):
+        return True
     for part in headers.get("cookie", "").split(";"):
         name, separator, value = part.strip().partition("=")
         if separator and name == "pwa_session":
@@ -1923,6 +1960,7 @@ def pwa_handle_http(conn, method, path, headers, body, peer):
             taskid = secrets.token_hex(8)
             if not save_area_setting(clean_id, area_setting, "pwa", taskid, cmd="", map_id=map_id):
                 return json_response(503, {"error": "Command could not be sent"})
+            remember_room_names(map_id, area_setting)
             log(f"   PWA room {request['action']}: cleanId={clean_id} mapId={map_id}")
             return json_response(200, {"sent": True, "action": request["action"], "taskid": taskid})
         if clean_path == "/pwa/api/rooms" and method == "POST":
@@ -1936,6 +1974,7 @@ def pwa_handle_http(conn, method, path, headers, body, peer):
             taskid = secrets.token_hex(8)
             if not save_area_setting(clean_id, area_setting, "pwa", taskid, cmd="", map_id=map_id):
                 return json_response(503, {"error": "Command could not be sent"})
+            remember_room_names(map_id, area_setting)
             log(f"   PWA room names saved: cleanId={clean_id} mapId={map_id}")
             return json_response(200, {"sent": True, "count": len(request["rooms"])})
         if clean_path == "/pwa/api/restrictions" and method == "POST":
@@ -2888,12 +2927,20 @@ def push_local(conn, peer, first_chunk):
     """Terminate the robot's push channel: pong pings, parse/decrypt/ack data,
     and inject commands from PUSH_CMD_FILE ({\"infoType\":\"21020\",\"data\":{...}})."""
     conn.settimeout(1)
+    conn.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+    for option, value in (("TCP_KEEPIDLE", 60), ("TCP_KEEPINTVL", 20), ("TCP_KEEPCNT", 3)):
+        if hasattr(socket, option):
+            try:
+                conn.setsockopt(socket.IPPROTO_TCP, getattr(socket, option), value)
+            except OSError:
+                pass
     buf = bytearray(first_chunk)
     log(f"PUSH(local) connect from {peer}")
     seq_state = {"seq": 0x5A61111111111111}
     pending_acks = []
     send_lock = ROBOT_PUSH["lock"]            # shared: file-inject + app cmd/send
     stop = threading.Event()
+    session = {"robot": False, "activity": time.monotonic()}
 
     def cmd_watcher():
         while not stop.is_set():
@@ -2927,7 +2974,21 @@ def push_local(conn, peer, first_chunk):
             except Exception as e:
                 log(f"PUSH inject error: {e!r}")
 
+    def keepalive_worker():
+        while not stop.wait(20):
+            if not session["robot"]:
+                continue
+            idle = time.monotonic() - session["activity"]
+            if idle >= 90:
+                log(f"PUSH {peer} no traffic for {idle:.0f}s; closing stale robot session")
+                try:
+                    conn.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+                return
+
     threading.Thread(target=cmd_watcher, daemon=True).start()
+    threading.Thread(target=keepalive_worker, daemon=True).start()
 
     try:
         while True:
@@ -2946,12 +3007,14 @@ def push_local(conn, peer, first_chunk):
             ptype = int.from_bytes(buf[2:4], "big")
             if ptype == 0x0000:                       # ping -> pong
                 del buf[:4]
+                session["activity"] = time.monotonic()
                 with send_lock:
                     conn.sendall(b"\x00\x05\x00\x01")
                 continue
             if ptype == 0x0001:                       # pong (unsolicited) — just log
                 del buf[:4]
-                log(f"PUSH {peer} pong?")
+                session["activity"] = time.monotonic()
+                log(f"PUSH {peer} pong")
                 continue
             if ptype == 0x0002:                       # login: len(2) + text payload
                 _recv_into(conn, buf, 6)
@@ -2972,6 +3035,7 @@ def push_local(conn, peer, first_chunk):
                 with send_lock:
                     conn.sendall(b"\x00\x05\x00\x06" + len(resp).to_bytes(2, "big") + resp)
                 if is_robot:
+                    session["robot"] = True
                     ROBOT_PUSH["conn"] = conn
                     ROBOT_PUSH["seq"] = seq_state
                     pwa_publish()
@@ -2980,6 +3044,7 @@ def push_local(conn, peer, first_chunk):
                     with APP_PUSH_LOCK:
                         APP_PUSH_CLIENTS.append(conn)
                     log(f"PUSH {peer} -> app login accepted; {len(APP_PUSH_CLIENTS)} app client(s)")
+                session["activity"] = time.monotonic()
                 continue
             # types 0x0003 (data) / 0x0004 (ack): len(2) + ack string
             _recv_into(conn, buf, 6)
@@ -2997,6 +3062,7 @@ def push_local(conn, peer, first_chunk):
                         log(f"PUSH {peer} ACK {ack_str}")
                 except Exception:
                     log(f"PUSH {peer} ACK {ack_str}")
+                session["activity"] = time.monotonic()
                 continue
             if ptype != 0x0003:
                 log(f"PUSH {peer} unknown type={ptype:#06x} ack_str={ack_str!r} buf_head={buf[:48].hex()}")
@@ -3012,6 +3078,7 @@ def push_local(conn, peer, first_chunk):
             psize = int.from_bytes(buf[off + 16:off + 20], "big")
             payload = bytes(buf[off + 20:off + 20 + psize])
             del buf[:total]
+            session["activity"] = time.monotonic()
             log(f"PUSH {peer} DATA type={ptype:#06x} {ack_str} seq={seq:#x} product={product} payload[{psize}]")
             if cfg().get("debug_capture"):
                 fn = os.path.join(LOGDIR, "push_%s.bin" % datetime.datetime.now().strftime("%H%M%S_%f"))

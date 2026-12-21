@@ -1,0 +1,47 @@
+clean_rooms:
+  name: Clean rooms
+  description: Start cleaning selected rooms in the supplied order.
+  target:
+    entity:
+      domain: vacuum
+      integration: s360_local
+  fields:
+    room_ids:
+      name: Room IDs
+      description: Room IDs from the map, in cleaning order. Example [2, 0, 1].
+      required: true
+      selector:
+        object:
+    repeats:
+      name: Passes
+      description: Number of cleaning passes.
+      default: 1
+      selector:
+        number:
+          min: 1
+          max: 2
+          mode: box
+
+clean_zones:
+  name: Clean zones
+  description: Start cleaning rectangular map zones.
+  target:
+    entity:
+      domain: vacuum
+      integration: s360_local
+  fields:
+    zones:
+      name: Zones
+      description: Rectangles as [x1, y1, x2, y2], using map coordinates.
+      required: true
+      selector:
+        object:
+    repeats:
+      name: Passes
+      description: Number of cleaning passes.
+      default: 1
+      selector:
+        number:
+          min: 1
+          max: 2
+          mode: box

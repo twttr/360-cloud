@@ -122,12 +122,13 @@ command `26100` is sent. The restriction editor draws and removes no-go zones an
 command `30000` (`21003` + `21023`). Recurring
 schedules support whole-home, room, zone, and spot cleaning through dedicated map
 pickers and 24-hour time controls; they run in `SCHEDULE_TIMEZONE`, persist across
-restarts, and report their last result in the PWA. Manual remote control supports
-press-and-hold forward, left, and right movement using the robot's local UDP
+restarts, and report their last result in the PWA. Experimental manual remote control
+supports press-and-hold forward, left, and right movement using the robot's local UDP
 `21020` protocol at 200 ms intervals, with release-to-stop, keyboard arrows, and a
 server-side watchdog. Command `21026` re-arms the local session every three seconds;
 it falls back to cloud-relayed `21037` commands when UDP replies are unavailable.
-An optional dependency-free WebGL view renders the occupancy map as
+An optional dependency-free WebGL
+view renders the occupancy map as
 extruded floors and walls, with a live robot model, orbit/zoom controls, and a follow
 camera. Starting remote mode opens this 3D view automatically; the 2D editor remains
 available through the view toggle.
@@ -138,9 +139,10 @@ battery-protection, carpet, hallway, kitchen/bathroom, and room-material switche
 appear only when their corresponding fields are present in robot telemetry. On iOS,
 use **Share → Add to Home Screen** to install it.
 
-Set `PWA_TOKEN` before using it. The token is exchanged for an HTTP-only,
-Secure, same-site cookie. Static app files are public; status, events, and
-commands require authentication. The browser API is under `/pwa/api/`:
+Set `PWA_TOKEN` before using it. The browser exchanges it for an HTTP-only,
+Secure, same-site cookie. Automation clients can instead send the same token as
+`Authorization: Bearer <PWA_TOKEN>`. Static app files are public; status,
+events, and commands require authentication. The API is under `/pwa/api/`:
 
 - `GET /status`: current status, cleaning trail, and consumables
 - `GET /history`: up to 50 most recent completed cleaning runs

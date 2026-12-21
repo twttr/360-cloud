@@ -12,8 +12,9 @@ For a complete from-scratch walkthrough, follow [TUTORIAL.md](TUTORIAL.md).
 - Cleaning, pause, docking, settings, and reboot commands
 - Live status, cleaning maps, consumables, and command responses
 - Official iOS app device control, battery percentage, and live map
-- Installable local PWA with live status, labeled maps, room renaming/splitting/merging, saved-map restore, room/zone/spot cleaning, no-go zones, virtual walls, recurring schedules, quiet hours, consumables, device settings, and manual remote control
+- Installable local PWA with live status, labeled maps, room renaming/splitting/merging, saved-map restore, room/zone/spot cleaning, no-go zones, virtual walls, recurring schedules, quiet hours, consumables, device settings, and experimental manual remote control
 - Authenticated local backup import/export for saved maps and captured cleaning history
+- Native Home Assistant vacuum and consumable entities with live updates
 - Remote app access through Tailscale
 - Firmware-update blocking and optional relay to the real 360 cloud
 
@@ -90,8 +91,8 @@ rooms** to tap rooms in cleaning order, adjust or clear the selection, and start
 a selective clean. Consumables, whole-home start, pause, dock, and find-robot are
 also available, along with quiet, auto, strong, and max suction controls. Device
 settings include 0–10 voice volume, robot LED, carpet boost, and gentle wall
-following. Manual remote control provides press-and-hold forward, left, and right
-controls with automatic stop protection. The map refreshes automatically and the
+following. Experimental manual remote control provides press-and-hold forward,
+left, and right controls with automatic stop protection. The map refreshes automatically and the
 cleaning trail is animated as new positions arrive. Draw custom zones or tap to place a cleaning spot, with one or two passes.
 The restriction editor adds rectangular no-go zones and virtual walls, and can remove
 existing restrictions. Recurring schedules support whole-home, selected-room, and
@@ -106,6 +107,60 @@ Cleaning preferences, Map & rooms, and Maintenance submenus. Desktop uses sideba
 navigation, while phones use bottom navigation. The header's theme control cycles
 between system, light, and dark appearances and saves the choice on the device. The PWA
 uses a separate local login and does not need the official app's session credentials.
+
+## Home Assistant
+
+The repository includes a custom integration with a native vacuum entity,
+battery and cleaning state, suction modes, consumable sensors, and room/zone
+cleaning services. It uses live server-sent events with a 30-second polling
+fallback.
+
+### Installation with HACS
+
+1. In HACS, add `https://github.com/twttr/360-cloud` as a custom repository of
+   type **Integration**.
+2. Install **360 Local** and restart Home Assistant.
+3. Open **Settings → Devices & services → Add integration → 360 Local**.
+4. Enter the server URL (for example `https://your-server.example`), the same
+   access token configured as `PWA_TOKEN`, and whether Home Assistant should
+   verify the server's TLS certificate.
+
+For manual installation, copy `custom_components/s360_local` into Home
+Assistant's `/config/custom_components/` directory, restart, and add the
+integration through the UI.
+
+The integration creates a vacuum with start, pause, dock, locate, battery,
+cleaning state, and the `quiet`, `auto`, `strong`, and `max` suction modes. Main
+brush, side brush, and filter remaining-life sensors appear under the same
+device. Reauthentication is available when the access token changes.
+
+Room IDs are the numeric IDs used by the 360 map. They can be inspected through
+`GET /pwa/api/map` or the PWA's room-cleaning requests. Automations can start an
+ordered room clean with:
+
+```yaml
+action: s360_local.clean_rooms
+target:
+  entity_id: vacuum.360_s7
+data:
+  room_ids: [2, 0, 1]
+  repeats: 1
+```
+
+Zone cleaning accepts map-space rectangles:
+
+```yaml
+action: s360_local.clean_zones
+target:
+  entity_id: vacuum.360_s7
+data:
+  zones: [[100, 100, 500, 600]]
+  repeats: 1
+```
+
+The integration and other automation clients authenticate with
+`Authorization: Bearer <PWA_TOKEN>` against `/pwa/api/`. Keep the server
+reachable from Home Assistant over your LAN or private overlay network.
 
 ## Official app login
 

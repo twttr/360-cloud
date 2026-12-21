@@ -1,0 +1,30 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect to 360 Local",
+        "description": "Enter the server URL and the PWA access token configured on the server.",
+        "data": {
+          "url": "Server URL",
+          "access_token": "Access token",
+          "verify_ssl": "Verify TLS certificate"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Update the access token",
+        "data": {
+          "access_token": "Access token"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Cannot connect to the 360 Local server.",
+      "invalid_auth": "The access token was rejected.",
+      "invalid_url": "Enter a complete HTTP or HTTPS server URL."
+    },
+    "abort": {
+      "already_configured": "This server is already configured.",
+      "reauth_successful": "Authentication was updated successfully."
+    }
+  }
+}
