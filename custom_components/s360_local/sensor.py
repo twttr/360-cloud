@@ -9,12 +9,11 @@ from .entity import S360Entity
 
 async def async_setup_entry(hass, entry: S360ConfigEntry, async_add_entities) -> None:
     async_add_entities([
-        S360ConsumableSensor(entry.runtime_data, part, name, lifetime, icon)
-        for part, (name, lifetime, icon) in CONSUMABLE_LIFETIMES.items()
+        S360ConsumableSensor(entry.runtime_data, part) for part in CONSUMABLE_LIFETIMES
     ])
 
 
-class S360ConsumableSensor(S360Entity):
+class S360ConsumableSensor(S360Entity, SensorEntity):
     _attr_entity_category = EntityCategory.DIAGNOSTIC
     _attr_native_unit_of_measurement = PERCENTAGE
     _attr_state_class = SensorStateClass.MEASUREMENT
