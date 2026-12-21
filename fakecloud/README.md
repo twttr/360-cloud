@@ -42,8 +42,6 @@ Copy `.env.example` to `.env` and set:
 Copy `config.example.json` to `data/config.json`. The configuration is re-read
 on new connections. Important settings include:
 
-- `cert:"le"`: use the publicly trusted pair for the strict robot bootstrap
-- `push_upstream:null`: terminate the robot push channel locally
 - `list_get_answer:null`: return interface-aware local push addresses
 - `forward_apps:true`: forward robot status and maps to connected apps
 - `debug_capture:false`: disable raw request/frame captures
@@ -66,8 +64,7 @@ Place a publicly trusted full-chain certificate and key in `le.crt` and
 tailscale cert <host>.<tailnet>.ts.net
 ```
 
-Copy the resulting files to those names, and also to `fakecloud.crt` and
-`fakecloud.key` for the local fallback pair. Renew the public certificate before
+Copy the resulting files to those names. Renew the public certificate before
 expiry and recreate the container. All certificate and key files are excluded
 from Git.
 
@@ -237,22 +234,25 @@ normal operation or as an unattended reset command.
 
 ## Commands and state
 
-To inject a robot command, write `/data/pushcmd.json` inside the container:
+To send any robot command, POST it to the authenticated PWA API:
 
-```json
-{"infoType":"21005","data":{"mode":"smartClean","globalCleanTimes":1}}
+```bash
+curl -H "Authorization: Bearer $PWA_TOKEN" \
+  -d '{"infoType":"21005","data":{"mode":"smartClean","globalCleanTimes":1}}' \
+  https://<nas>.<tailnet>.ts.net/pwa/api/raw
 ```
 
-The command is sent within about two seconds and the file is deleted. Common
+Common
 commands include `21005` clean, `21012` dock, `21017` pause, `21020` find/remote
 control, and `21024` settings/reboot.
 
-Robot state, app credentials, keys, and logs persist in `data/`.
+Robot state, app credentials, and keys persist in `data/`. Logs go to
+`docker compose logs` only (rotated, three 10 MB files).
 
 ## Troubleshooting and rollback
 
-- If bootstrap certificate validation fails, auto-hybrid temporarily relays the
-  connection to the real cloud. Renew/fix `le.crt` and `le.key`, then restart.
+- If bootstrap certificate validation fails (`TLS HANDSHAKE FAIL` in the log),
+  renew/fix `le.crt` and `le.key`, then rebuild the container.
 - If app packets are acknowledged but battery/map do not render, sign out and
   back in locally so the app receives the latest `app_pushkey` and `app_sid`.
 - If the robot unexpectedly returns to the vendor cloud, verify that the DNS

@@ -122,12 +122,10 @@ class S360Vacuum(S360Entity, StateVacuumEntity):
             "cleaning_time": self.robot_status.get("cleanTime"),
             "total_area": self.robot_status.get("allArea"),
             "total_time": self.robot_status.get("allTime"),
-            "last_updated": self.snapshot.get("updatedAt"),
         }
 
     async def _command(self, action: str) -> None:
         await self.coordinator.api.async_command(action)
-        await self.coordinator.async_request_refresh()
 
     async def async_start(self, **kwargs: Any) -> None:
         await self._command("start")
@@ -145,12 +143,9 @@ class S360Vacuum(S360Entity, StateVacuumEntity):
         if fan_speed not in FAN_SPEEDS:
             raise ValueError(f"Unsupported fan speed: {fan_speed}")
         await self.coordinator.api.async_set_fan_speed(fan_speed)
-        await self.coordinator.async_request_refresh()
 
     async def async_clean_rooms(self, room_ids: list[int], repeats: int = 1) -> None:
         await self.coordinator.api.async_clean_rooms(room_ids, repeats)
-        await self.coordinator.async_request_refresh()
 
     async def async_clean_zones(self, zones: list[list[float]], repeats: int = 1) -> None:
         await self.coordinator.api.async_clean_zones(zones, repeats)
-        await self.coordinator.async_request_refresh()

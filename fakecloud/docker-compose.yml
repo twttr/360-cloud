@@ -26,12 +26,8 @@ services:
       TLS_PORT: "443"
       DATA_DIR: /data
       CONFIG_FILE: /data/config.json
-      INJECT_FILE: /data/inject.json
-      PUSH_CMD_FILE: /data/pushcmd.json
-      CERT: /app/fakecloud.crt
-      KEY: /app/fakecloud.key
-      CERT_LE: /app/le.crt
-      KEY_LE: /app/le.key
+      CERT: /app/le.crt
+      KEY: /app/le.key
       NEXTDNS_LINKIP_URL: "${NEXTDNS_LINKIP_URL:-}"
 
   dnsmasq:

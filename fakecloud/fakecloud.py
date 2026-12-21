@@ -1,41 +1,16 @@
 #!/usr/bin/env python3
 """
-fakecloud.py v2.1 — fake/hybrid 360 cloud for the S7 (research tool).
+fakecloud.py: local cloud for the 360 S7 robot vacuum.
 
-One process, stdlib only. Listens on a plain and a TLS port; each connection is
-auto-detected by first bytes: TLS ClientHello / HTTP / push 0x0005 / raw.
+One process, stdlib + pycryptodome. Listens on HTTP_PORT and TLS_PORT; each
+connection is detected by its first bytes: TLS, HTTP, or push (0x0005).
 
-Features:
-  * answers the robot's endpoints (register issues OUR sid+pushKey; list/get
-    points the push channel at us; OTA blocked hasNew:0; errno:0 acks elsewhere)
-  * ClientHello fingerprinting on every TLS attempt
-  * TLS splice-relay to the REAL cloud for connections we don't terminate
-  * auto-hybrid: terminate by default; a strict-client UNKNOWN_CA alert flips us
-    into relay mode for relay_window seconds (bootstrap passes, steady-state stays
-    local) — the flip validated manually 2026-12-13
-  * reset_fps: instantly TCP-reset matching ClientHellos (plaintext-fallback probe)
-  * dual certs: self-signed (default) or publicly-trusted (CERT_LE) chosen
-    per-connection via config "cert" (public-CA acceptance probe)
-  * HTTP relay: non-faked paths reverse-proxied to the real host (app keeps working)
-  * push channel: local parse+ack (+decrypt with issued pushKey) or relay+tap
-  * installable PWA: authenticated status, consumables, controls, and live events
-  * live config: /tmp/fakecloud_config.json re-read on every connection:
-
-    {
-      "relay_unknown_tls": false,        // force-relay all non-lenient TLS
-      "lenient_fps": [],                 // fps always terminated locally
-      "auto_hybrid": true,               // relay window on strict alert
-      "relay_window": 120,
-      "reset_fps": [],                   // RST these fps instantly
-      "cert": "selfsign",                // or "le"
-      "push_upstream": null,             // e.g. "47.254.151.104:443" -> relay+tap
-      "http_relay": true,                // relay non-faked HTTP to real host
-      "list_get_answer": null,           // default "<FAKE_IP>:<TLS_PORT>"
-      "debug_capture": false             // raw HTTP/push captures + verbose headers
-    }
-
-Static env: HTTP_PORT(18080) TLS_PORT(18443, 0=off) FAKE_IP CERT KEY
-CERT_LE KEY_LE (default /tmp/ts_cert/...) INJECT_FILE PUSHKEY_FILE LOGDIR
+  * robot endpoints: register issues our sid+pushKey, list/get points the push
+    channel at us, OTA blocked (hasNew:0)
+  * push channel terminated locally (AES-128-CBC with pushKey[:16])
+  * app endpoints faked; non-faked HTTP paths relayed to the real 360 cloud
+  * authenticated PWA (/pwa) with status, map, controls and live events
+  * live config re-read from CONFIG_FILE (see config.example.json)
 """
 
 import base64
@@ -50,8 +25,8 @@ import queue
 import re
 import secrets
 import socket
+import signal
 import ssl
-import struct
 import threading
 import time
 import urllib.request
@@ -65,11 +40,9 @@ HTTP_PORT = int(os.environ.get("HTTP_PORT", "18080"))
 TLS_PORT = int(os.environ.get("TLS_PORT", "18443"))
 FAKE_IP = os.environ.get("FAKE_IP", "")
 TAILNET_IP = os.environ.get("TAILNET_IP", "")   # if set, tailnet clients get this in list/get
-CERT = os.environ.get("CERT", os.path.join(D, "fakecloud.crt"))
-KEY = os.environ.get("KEY", os.path.join(D, "fakecloud.key"))
-CERT_LE = os.environ.get("CERT_LE", "/tmp/ts_cert/le.crt")
-KEY_LE = os.environ.get("KEY_LE", "/tmp/ts_cert/le.key")
-INJECT_FILE = os.environ.get("INJECT_FILE", "/tmp/fakecloud_inject.json")
+# publicly trusted chain: the robot's bootstrap client validates it (not the hostname)
+CERT = os.environ.get("CERT", os.path.join(D, "le.crt"))
+KEY = os.environ.get("KEY", os.path.join(D, "le.key"))
 DATA_DIR = os.environ.get("DATA_DIR", D)
 os.makedirs(DATA_DIR, exist_ok=True)
 PUSHKEY_FILE = os.environ.get("PUSHKEY_FILE", os.path.join(DATA_DIR, "pushkey.txt"))
@@ -87,44 +60,23 @@ SCHEDULE_TIMEZONE = os.environ.get("SCHEDULE_TIMEZONE", "Europe/Berlin")
 PWA_DIR = os.path.join(D, "pwa")
 
 os.makedirs(LOGDIR, exist_ok=True)
-LOG = open(os.path.join(LOGDIR, "hits.log"), "a", buffering=1)
-_LOCK = threading.Lock()
 
-try:
-    from Crypto.Cipher import AES
-    HAVE_AES = True
-except Exception:
-    HAVE_AES = False
+from Crypto.Cipher import AES
 
 
 def log(msg):
     line = datetime.datetime.now().isoformat(timespec="milliseconds") + " " + msg
-    with _LOCK:
-        print(line, flush=True)
-        LOG.write(line + "\n")
+    print(line, flush=True)   # stdout only: Docker rotates it
 
 
 # ------------------------------------------------------------- live config
 
 _CFG = {"mtime": 0, "cfg": {}}
 DEFAULT_CFG = {
-    "relay_unknown_tls": False,   # manual override: relay ALL non-whitelisted TLS
-    "lenient_fps": [],
-    "auto_hybrid": True,          # terminate by default; on strict-client alert,
-                                  # relay everything for relay_window seconds
-    "relay_window": 120,
-    "reset_fps": [],              # TCP-reset these ClientHello fps instantly
-                                  # (probes robot plaintext fallback)
-    "cert": "selfsign",           # or "le" -> use CERT_LE/KEY_LE
-    "push_upstream": None,
     "http_relay": True,
     "list_get_answer": None,      # None -> f"{FAKE_IP}:{TLS_PORT}"
     "debug_capture": False,
 }
-
-# auto-hybrid state (per process; single robot is fine)
-HYBRID = {"relay_until": 0.0}
-
 
 def cfg():
     try:
@@ -177,261 +129,24 @@ def real_ip(host):
     return ip
 
 
-# ------------------------------------------------------------- TCP splice
-
-def splice(client, upstream_host, upstream_port, tag=""):
-    """Byte-transparent bidirectional relay. Client socket may have peeked
-    but unconsumed data — fine, it stays in its kernel buffer."""
-    try:
-        up = socket.create_connection((upstream_host, upstream_port), timeout=10)
-    except Exception as e:
-        log(f"SPLICE{tag} upstream {upstream_host}:{upstream_port} failed: {e}")
-        try:
-            client.close()
-        except Exception:
-            pass
-        return
-    log(f"SPLICE{tag} -> {upstream_host}:{upstream_port}")
-    client.settimeout(None)
-    up.settimeout(None)
-    counts = {"up": 0, "down": 0}
-
-    def pump(a, b, name):
-        try:
-            while True:
-                data = a.recv(65536)
-                if not data:
-                    break
-                counts[name] += len(data)
-                b.sendall(data)
-        except Exception:
-            pass
-        finally:
-            for s in (a, b):
-                try:
-                    s.shutdown(socket.SHUT_RDWR)
-                except Exception:
-                    pass
-
-    t = threading.Thread(target=pump, args=(up, client, "down"), daemon=True)
-    t.start()
-    pump(client, up, "up")
-    t.join(timeout=5)
-    log(f"SPLICE{tag} closed: up={counts['up']}B down={counts['down']}B")
-
-
-# ------------------------------------------------------------- ClientHello
-
-def parse_client_hello(buf):
-    """Minimal parse -> (sni, fingerprint) or (None, None)."""
-    try:
-        if buf[0] != 0x16:
-            return None, None
-        rec_len = int.from_bytes(buf[3:5], "big")
-        hs = buf[5:5 + rec_len]
-        if hs[0] != 0x01:
-            return None, None
-        p = 4 + 2 + 32                      # hs type+len(3), version(2), random(32)
-        ver = int.from_bytes(hs[4:6], "big")
-        sid_len = hs[p]; p += 1 + sid_len
-        cs_len = int.from_bytes(hs[p:p + 2], "big"); p += 2
-        ciphers = [int.from_bytes(hs[i:i + 2], "big") for i in range(p, p + cs_len, 2)]
-        p += cs_len
-        comp_len = hs[p]; p += 1 + comp_len
-        exts = []
-        sni = None
-        if p + 2 <= len(hs):
-            ext_len = int.from_bytes(hs[p:p + 2], "big"); p += 2
-            end = p + ext_len
-            while p + 4 <= end:
-                et = int.from_bytes(hs[p:p + 2], "big")
-                el = int.from_bytes(hs[p + 2:p + 4], "big")
-                ed = hs[p + 4:p + 4 + el]
-                exts.append(et)
-                if et == 0 and el >= 5:     # server_name
-                    ln = int.from_bytes(ed[3:5], "big")
-                    sni = ed[5:5 + ln].decode("latin1")
-                p += 4 + el
-        fp = f"{ver}|{','.join(hex(c)[2:] for c in ciphers)}|{','.join(hex(e)[2:] for e in exts)}"
-        return sni, fp
-    except Exception:
-        return None, None
-
-
-# ------------------------------------------------------------- AES helpers
-# (pycryptodome if present, else builtin pure-python tables)
-
-_SBOX = []
-_INV_SBOX = []
-_RCON = [0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80, 0x1B, 0x36]
-
-
-def _init_aes_tables():
-    if _SBOX:
-        return
-    exp = [0] * 512
-    log_ = [0] * 256
-    p = 1
-    for i in range(255):
-        exp[i] = p
-        log_[p] = i
-        p ^= (p << 1) ^ (0x1B if p & 0x80 else 0)
-        p &= 0xFF
-    for i in range(255, 512):
-        exp[i] = exp[i - 255]
-    for i in range(256):
-        inv = exp[255 - log_[i]] if i else 0
-        x = inv
-        for _ in range(4):
-            inv = ((inv << 1) | (inv >> 7)) & 0xFF
-            x ^= inv
-        _SBOX.append(x ^ 0x63)
-    inv = [0] * 256
-    for i, v in enumerate(_SBOX):
-        inv[v] = i
-    _INV_SBOX.extend(inv)
-
-
-def _gf_mul(a, b):
-    r = 0
-    for _ in range(8):
-        if b & 1:
-            r ^= a
-        hi = a & 0x80
-        a = (a << 1) & 0xFF
-        if hi:
-            a ^= 0x1B
-        b >>= 1
-    return r
-
-
-def _key_expand(key):
-    _init_aes_tables()
-    w = [list(key[i:i + 4]) for i in range(0, 16, 4)]
-    for i in range(4, 44):
-        t = list(w[i - 1])
-        if i % 4 == 0:
-            t = t[1:] + t[:1]
-            t = [_SBOX[b] for b in t]
-            t[0] ^= _RCON[i // 4 - 1]
-        w.append([w[i - 4][j] ^ t[j] for j in range(4)])
-    return w
-
-
-def _ark(s, w, rnd):
-    for c in range(4):
-        for r in range(4):
-            s[r][c] ^= w[rnd * 4 + c][r]
-
-
-def _sb(s):
-    for r in range(4):
-        for c in range(4):
-            s[r][c] = _SBOX[s[r][c]]
-
-
-def _isb(s):
-    for r in range(4):
-        for c in range(4):
-            s[r][c] = _INV_SBOX[s[r][c]]
-
-
-def _sr(s):
-    for r in range(1, 4):
-        s[r] = s[r][r:] + s[r][:r]
-
-
-def _isr(s):
-    for r in range(1, 4):
-        s[r] = s[r][-r:] + s[r][:-r]
-
-
-def _mc(s):
-    for c in range(4):
-        a = [s[r][c] for r in range(4)]
-        s[0][c] = _gf_mul(a[0], 2) ^ _gf_mul(a[1], 3) ^ a[2] ^ a[3]
-        s[1][c] = a[0] ^ _gf_mul(a[1], 2) ^ _gf_mul(a[2], 3) ^ a[3]
-        s[2][c] = a[0] ^ a[1] ^ _gf_mul(a[2], 2) ^ _gf_mul(a[3], 3)
-        s[3][c] = _gf_mul(a[0], 3) ^ a[1] ^ a[2] ^ _gf_mul(a[3], 2)
-
-
-def _imc(s):
-    for c in range(4):
-        a = [s[r][c] for r in range(4)]
-        s[0][c] = _gf_mul(a[0], 14) ^ _gf_mul(a[1], 11) ^ _gf_mul(a[2], 13) ^ _gf_mul(a[3], 9)
-        s[1][c] = _gf_mul(a[0], 9) ^ _gf_mul(a[1], 14) ^ _gf_mul(a[2], 11) ^ _gf_mul(a[3], 13)
-        s[2][c] = _gf_mul(a[0], 13) ^ _gf_mul(a[1], 9) ^ _gf_mul(a[2], 14) ^ _gf_mul(a[3], 11)
-        s[3][c] = _gf_mul(a[0], 11) ^ _gf_mul(a[1], 13) ^ _gf_mul(a[2], 9) ^ _gf_mul(a[3], 14)
-
-
-def _b2s(b):
-    return [[b[r + 4 * c] for c in range(4)] for r in range(4)]
-
-
-def _s2b(s):
-    return bytes(s[r][c] for c in range(4) for r in range(4))
-
-
-def _enc_block(w, block):
-    s = _b2s(block)
-    _ark(s, w, 0)
-    for rnd in range(1, 10):
-        _sb(s); _sr(s); _mc(s); _ark(s, w, rnd)
-    _sb(s); _sr(s); _ark(s, w, 10)
-    return _s2b(s)
-
-
-def _dec_block(w, block):
-    s = _b2s(block)
-    _ark(s, w, 10)
-    for rnd in range(9, 0, -1):
-        _isr(s); _isb(s); _ark(s, w, rnd); _imc(s)
-    _isr(s); _isb(s); _ark(s, w, 0)
-    return _s2b(s)
-
-
-def aes128_cbc(key, iv, data, encrypt):
-    w = _key_expand(key)
-    out = bytearray()
-    prev = iv
-    for i in range(0, len(data), 16):
-        blk = data[i:i + 16]
-        if encrypt:
-            blk = bytes(a ^ b for a, b in zip(blk, prev))
-            prev = _enc_block(w, blk)
-            out += prev
-        else:
-            dec = _dec_block(w, blk)
-            out += bytes(a ^ b for a, b in zip(dec, prev))
-            prev = blk
-    return bytes(out)
-
+# ------------------------------------------------------------- AES (pushKey[:16] is key and IV)
 
 def _key_bytes(pushkey):
     return pushkey[:16].encode("utf-8")
 
 
 def aes_decrypt_b64(pushkey, b64):
-    import base64
     k = _key_bytes(pushkey)
-    raw = base64.b64decode(b64)
-    if HAVE_AES:
-        pt = AES.new(k, AES.MODE_CBC, k).decrypt(raw)
-    else:
-        pt = aes128_cbc(k, k, raw, encrypt=False)
+    pt = AES.new(k, AES.MODE_CBC, k).decrypt(base64.b64decode(b64))
     return pt[: -pt[-1]].decode("utf-8", "replace")
 
 
 def aes_encrypt_b64(pushkey, plaintext):
-    import base64
     k = _key_bytes(pushkey)
     raw = plaintext.encode()
     pad = 16 - len(raw) % 16
     raw += bytes([pad]) * pad
-    if HAVE_AES:
-        ct = AES.new(k, AES.MODE_CBC, k).encrypt(raw)
-    else:
-        ct = aes128_cbc(k, k, raw, encrypt=True)
+    ct = AES.new(k, AES.MODE_CBC, k).encrypt(raw)
     return base64.b64encode(ct).decode()
 
 
@@ -447,9 +162,12 @@ SAVED_MAPS_LOCK = threading.Lock()
 
 
 def atomic_json(path, value):
-    temporary = path + ".tmp"
+    temporary = f"{path}.{threading.get_ident()}.tmp"   # per thread: concurrent writers never share it
+    # dumps (C encoder, one call) instead of dump: no thread switch mid-encode, so
+    # other threads cannot change STATE under it ("dict changed size" errors)
+    text = json.dumps(value, ensure_ascii=False, separators=(",", ":"))
     with open(temporary, "w") as f:
-        json.dump(value, f, ensure_ascii=False, separators=(",", ":"))
+        f.write(text)
         f.flush()
         os.fsync(f.fileno())
     os.replace(temporary, path)
@@ -493,11 +211,22 @@ def load_state():
         pass
 
 
+STATE_SAVE = {"lock": threading.Lock(), "at": 0.0}
+
+
 def save_state():
-    try:
-        atomic_json(STATE_FILE, {k: v for k, v in STATE.items() if k != "pushkey"})
-    except Exception as e:
-        log(f"state save failed: {e}")
+    with STATE_SAVE["lock"]:
+        try:
+            atomic_json(STATE_FILE, {k: v for k, v in STATE.items() if k != "pushkey"})
+            STATE_SAVE["at"] = time.monotonic()
+        except Exception as e:
+            log(f"state save failed: {e}")
+
+
+def save_state_soon():
+    """For per-second status reports: write at most every 30s (SIGTERM saves the rest)."""
+    if time.monotonic() - STATE_SAVE["at"] >= 30:
+        save_state()
 
 
 def save_pushkey(k):
@@ -2002,6 +1731,18 @@ def pwa_handle_http(conn, method, path, headers, body, peer):
             if not send_robot_command(info_type, data, usid="pwa", taskid=taskid):
                 return json_response(503, {"error": "Command could not be sent"})
             return json_response(202, {"accepted": True, "taskid": taskid})
+        if clean_path == "/pwa/api/raw" and method == "POST":
+            # any robot command, e.g. {"infoType":"21024","data":{"cmd":"reboot","value":1000}}
+            try:
+                request = json.loads(body or b"{}")
+                info_type = str(int(request["infoType"]))
+                data = request.get("data", {})
+            except (ValueError, TypeError, KeyError, AttributeError):
+                return json_response(400, {"error": "Send infoType and data"})
+            taskid = secrets.token_hex(8)
+            if not send_robot_command(info_type, data, usid="pwa", taskid=taskid):
+                return json_response(409, {"error": "Robot is offline"})
+            return json_response(202, {"accepted": True, "taskid": taskid})
         if clean_path == "/pwa/api/power" and method == "POST":
             try:
                 mode = json.loads(body or b"{}").get("mode")
@@ -2382,12 +2123,6 @@ def fake_response(method, path, headers, body, c, local_ip=""):
         resp = f"{ans}\n{ans}".encode()
         log(f"   -> list/get answered {resp!r} ({'tailnet' if tailnet_client else 'lan'} client)")
         return 200, "text/plain", resp
-    if "cacert" in path or path.endswith(".pem") or path.startswith("/ca/"):
-        try:
-            with open(CERT, "rb") as f:
-                return 200, "application/x-pem-file", f.read()
-        except FileNotFoundError:
-            pass
     if path.startswith("/upgrade/getNewVersion"):
         log("   -> getNewVersion answered hasNew=0 (update blocked)")
         return 200, "application/json", json.dumps(
@@ -2449,6 +2184,7 @@ def fake_response(method, path, headers, body, c, local_ip=""):
             if it == 20002:
                 store_map(evt.get("data"))
             if it == 20001:
+                history_before = STATE.get("history_updated_at")
                 status = evt.get("data")
                 if isinstance(status, dict):
                     with REMOTE_CONTROL_LOCK:
@@ -2459,9 +2195,10 @@ def fake_response(method, path, headers, body, c, local_ip=""):
                         status.update(remote_position)
                     update_cleaning_history(status)
                     update_track(status)
+                finished = STATE.get("history_updated_at") != history_before
                 STATE["last_status"] = status
                 STATE["last_status_at"] = int(time.time() * 1000)
-                save_state()
+                save_state() if finished else save_state_soon()
             elif it in (21026, 21037, "21026", "21037"):
                 log(f"   remote response infoType={it} data={json.dumps(evt.get('data'), ensure_ascii=False)}")
                 if it in (21026, "21026"):
@@ -2487,15 +2224,6 @@ def fake_response(method, path, headers, body, c, local_ip=""):
                     create_time=params.get("createtime", [None])[0])
         except Exception:
             pass
-        if os.path.exists(INJECT_FILE):
-            try:
-                with open(INJECT_FILE, "rb") as f:
-                    payload = f.read()
-                os.unlink(INJECT_FILE)
-                log(f"   !!! INJECTING {len(payload)}B: {payload[:200]!r}")
-                return 200, "application/json", payload
-            except Exception as e:
-                log(f"   inject failed: {e}")
         return 200, "application/json", jbody(0)
 
     # ---- app endpoints ----
@@ -2810,7 +2538,7 @@ def relay_http(method, path, headers, body, peer):
 CRLF = b"\r\n"
 
 
-def http_loop(conn, peer, first_chunk, tls_info=""):
+def http_loop(conn, peer, first_chunk):
     conn.settimeout(120)
     buf = first_chunk
     while True:
@@ -2845,7 +2573,7 @@ def http_loop(conn, peer, first_chunk, tls_info=""):
                 return
             c = cfg()
             relay_forced = any(p.startswith(x) for x in (c.get("relay_paths") or []))
-            faked = (any(p.startswith(x) for x in FAKED_PREFIXES) or "cacert" in p) and not relay_forced
+            faked = (any(p.startswith(x) for x in FAKED_PREFIXES)) and not relay_forced
             log(f"HTTP {m} {p}  Host={headers.get('host','?')}  from={peer}  len={len(body)}"
                 f"{'  [FAKE]' if faked else '  [RELAY]' if c['http_relay'] else '  [FAKE/generic]'}")
             if c.get("debug_capture"):
@@ -2907,9 +2635,6 @@ def build_push_packet(inner: dict, pushkey: str, product_id: int = 60008,
     return bytes(pkt), ack_nr
 
 
-PUSH_CMD_FILE = os.environ.get("PUSH_CMD_FILE", "/tmp/fakecloud_pushcmd.json")
-
-
 def _recv_into(conn, buf, n):
     """Read until buf has >= n bytes, tolerating idle timeouts (the 1s timeout
     exists only to keep the loop responsive; mid-frame stalls are fine)."""
@@ -2924,8 +2649,7 @@ def _recv_into(conn, buf, n):
 
 
 def push_local(conn, peer, first_chunk):
-    """Terminate the robot's push channel: pong pings, parse/decrypt/ack data,
-    and inject commands from PUSH_CMD_FILE ({\"infoType\":\"21020\",\"data\":{...}})."""
+    """Terminate the robot's push channel: pong pings, parse/decrypt/ack data."""
     conn.settimeout(1)
     conn.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
     for option, value in (("TCP_KEEPIDLE", 60), ("TCP_KEEPINTVL", 20), ("TCP_KEEPCNT", 3)):
@@ -2942,38 +2666,6 @@ def push_local(conn, peer, first_chunk):
     stop = threading.Event()
     session = {"robot": False, "activity": time.monotonic()}
 
-    def cmd_watcher():
-        while not stop.is_set():
-            stop.wait(2)
-            if stop.is_set():
-                return
-            if not os.path.exists(PUSH_CMD_FILE):
-                continue
-            try:
-                with open(PUSH_CMD_FILE) as f:
-                    cmd = json.load(f)
-                os.unlink(PUSH_CMD_FILE)
-                sn = cmd.get("sn", ROBOT_SN)
-                inner = {
-                    "data": json.dumps(cmd.get("data", {}), ensure_ascii=False),
-                    "extend": {"taskid": cmd.get("taskid", secrets.token_hex(8)),
-                               "usid": cmd.get("usid", "admin")},
-                    "infoType": str(cmd["infoType"]),
-                    "sn": sn,
-                }
-                if not STATE.get("pushkey"):
-                    log("PUSH inject: no pushKey (robot didn't register with us?)")
-                    continue
-                pkt, ack_nr = build_push_packet(inner, STATE["pushkey"],
-                                                seq_state=seq_state,
-                                                encrypt=cmd.get("encrypt", 1) == 1)
-                with send_lock:
-                    conn.sendall(pkt)
-                pending_acks.append(ack_nr)
-                log(f"!!! PUSH injected infoType={cmd['infoType']} ack_nr={ack_nr}")
-            except Exception as e:
-                log(f"PUSH inject error: {e!r}")
-
     def keepalive_worker():
         while not stop.wait(20):
             if not session["robot"]:
@@ -2987,7 +2679,6 @@ def push_local(conn, peer, first_chunk):
                     pass
                 return
 
-    threading.Thread(target=cmd_watcher, daemon=True).start()
     threading.Thread(target=keepalive_worker, daemon=True).start()
 
     try:
@@ -3123,105 +2814,21 @@ def push_local(conn, peer, first_chunk):
                 log(f"PUSH {peer} app client removed; {len(APP_PUSH_CLIENTS)} left")
 
 
-def push_relay(conn, peer, first_chunk, upstream):
-    """Splice the push channel to the real server while tapping bytes."""
-    host, port = upstream.split(":")
-    log(f"PUSH(relay) {peer} -> {upstream}")
-    try:
-        up = socket.create_connection((host, int(port)), timeout=10)
-    except Exception as e:
-        log(f"PUSH relay upstream failed: {e}")
-        conn.close()
-        return
-    up.settimeout(None)
-    conn.settimeout(None)
-
-    def pump(a, b, name):
-        try:
-            while True:
-                data = a.recv(65536)
-                if not data:
-                    break
-                if cfg().get("debug_capture"):
-                    log(f"PUSH-tap {name} {len(data)}B: {data[:96].hex()}")
-                    fn = os.path.join(LOGDIR, "push_relay_%s_%s.bin" % (
-                        name.replace("->", "_"), datetime.datetime.now().strftime("%H%M%S_%f")))
-                    with open(fn, "wb") as f:
-                        f.write(data)
-                b.sendall(data)
-        except Exception:
-            pass
-        finally:
-            for s in (a, b):
-                try:
-                    s.shutdown(socket.SHUT_RDWR)
-                except Exception:
-                    pass
-
-    t = threading.Thread(target=pump, args=(up, conn, "srv->robot"), daemon=True)
-    t.start()
-    if first_chunk:
-        log(f"PUSH-tap robot->srv {len(first_chunk)}B: {first_chunk[:96].hex()}")
-        up.sendall(first_chunk)
-    pump(conn, up, "robot->srv")
-    t.join(timeout=5)
-
-
-# ------------------------------------------------------------- raw logger
-
-def raw_handle(conn, peer, first_chunk):
-    log(f"RAW connection from {peer}, first bytes: {first_chunk[:64].hex()}")
-    conn.settimeout(10)
-    data = bytearray(first_chunk)
-    try:
-        while len(data) < 4096:
-            chunk = conn.recv(4096)
-            if not chunk:
-                break
-            data += chunk
-    except Exception:
-        pass
-    log(f"RAW {peer} total {len(data)}B: {bytes(data[:256]).hex()}")
-
-
 # ------------------------------------------------------------- TLS + mux
 
 HTTP_METHODS = (b"GET ", b"POST", b"PUT ", b"HEAD", b"DELE", b"OPTI")
 
 
-def make_ssl_ctxs():
-    """Returns {'selfsign': ctx, 'le': ctx|None}."""
-    out = {}
+def make_ssl_ctx():
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     ctx.load_cert_chain(CERT, KEY)
-    ctx.set_servername_callback(lambda sslobj, sn, c: None)
-    out["selfsign"] = ctx
-    try:
-        le = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-        le.load_cert_chain(CERT_LE, KEY_LE)
-        le.set_servername_callback(lambda sslobj, sn, c: None)
-        out["le"] = le
-        log(f"loaded LE cert from {CERT_LE}")
-    except Exception as e:
-        out["le"] = None
-        log(f"no LE cert ({CERT_LE}): {e}")
-    return out
-
-
-def decide_verdict(c, fp):
-    if fp in c["lenient_fps"]:
-        return "terminate"
-    if c["relay_unknown_tls"]:
-        return "RELAY"
-    if c["auto_hybrid"] and time.time() < HYBRID["relay_until"]:
-        return "RELAY(auto)"
-    return "terminate"
+    return ctx
 
 
 class Mux:
-    def __init__(self, port, ssl_ctxs=None):
+    def __init__(self, port, ssl_ctx=None):
         self.port = port
-        self.ssl_ctxs = ssl_ctxs
+        self.ssl_ctx = ssl_ctx
         s = socket.socket()
         s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         s.bind(("0.0.0.0", port))
@@ -3229,7 +2836,7 @@ class Mux:
         self.sock = s
 
     def serve(self):
-        log(f"mux listening on :{self.port} ({'TLS-capable' if self.ssl_ctxs else 'plain'})")
+        log(f"mux listening on :{self.port} ({'TLS' if self.ssl_ctx else 'plain'})")
         while True:
             try:
                 conn, addr = self.sock.accept()
@@ -3242,88 +2849,24 @@ class Mux:
         try:
             conn.settimeout(15)
             first = conn.recv(4096, socket.MSG_PEEK)
-            if not first:
-                conn.close()
-                return
-            if first[:1] == b"\x16" and first[1:2] == b"\x03":
-                if not self.ssl_ctxs:
-                    log(f"TLS attempt on plain port from {peer} - closing")
-                    conn.close()
-                    return
-                sni, fp = parse_client_hello(first)
-                c = cfg()
-                if fp and fp in c["reset_fps"]:
-                    log(f"TLS hello {peer} sni={sni!r} fp={fp} -> RESET (reset_fps)")
-                    try:
-                        conn.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER,
-                                        struct.pack("ii", 1, 0))
-                    except Exception:
-                        pass
-                    conn.close()
-                    return
-                verdict = decide_verdict(c, fp)
-                log(f"TLS hello {peer} sni={sni!r} fp={fp} -> {verdict}")
-                if verdict.startswith("RELAY"):
-                    host = sni or "q.smart.360.cn"
-                    ip = real_ip(host)
-                    if ip:
-                        splice(conn, ip, 443, tag=f"(tls {host})")
-                    else:
-                        conn.close()
-                    return
-                try:
-                    sel = self.ssl_ctxs.get(c["cert"]) or self.ssl_ctxs["selfsign"]
-                    tls = sel.wrap_socket(conn, server_side=True)
-                    log(f"TLS HANDSHAKE OK {peer} ver={tls.version()} cipher={tls.cipher()[0]} cert={c['cert']}")
-                    data = tls.recv(65536)
-                    if not data:
-                        tls.close()
-                        return
-                    if data[:4] in HTTP_METHODS:
-                        http_loop(tls, peer, data, tls_info=tls.version())
-                    elif data[:2] == b"\x00\x05":
-                        c = cfg()
-                        if c["push_upstream"]:
-                            push_relay(tls, peer, data, c["push_upstream"])
-                        else:
-                            push_local(tls, peer, data)
-                    else:
-                        raw_handle(tls, peer, data)
-                    try:
-                        tls.close()
-                    except Exception:
-                        pass
-                except ssl.SSLError as e:
-                    log(f"TLS HANDSHAKE FAIL {peer} sni={sni!r} fp={fp}: {e}")
-                    if "UNKNOWN_CA" in str(e) and c["auto_hybrid"]:
-                        HYBRID["relay_until"] = time.time() + c["relay_window"]
-                        log(f"auto-hybrid: strict client hit us -> relaying all "
-                            f"non-lenient TLS for {c['relay_window']}s")
-                    try:
-                        conn.close()
-                    except Exception:
-                        pass
-            elif first[:4] in HTTP_METHODS:
-                data = conn.recv(65536)
-                http_loop(conn, peer, data)
-            elif first[:2] == b"\x00\x05":
-                data = conn.recv(65536)
-                c = cfg()
-                if c["push_upstream"]:
-                    push_relay(conn, peer, data, c["push_upstream"])
-                else:
-                    push_local(conn, peer, data)
+            if first[:2] == b"\x16\x03" and self.ssl_ctx:
+                conn = self.ssl_ctx.wrap_socket(conn, server_side=True)
+                first = conn.recv(65536)
             else:
-                data = conn.recv(4096)
-                raw_handle(conn, peer, data)
+                first = conn.recv(65536) if first else b""
+            if first[:4] in HTTP_METHODS:
+                http_loop(conn, peer, first)
+            elif first[:2] == b"\x00\x05":
+                push_local(conn, peer, first)
+            elif first:
+                log(f"{peer}: unknown protocol, first bytes {first[:32].hex()}")
+        except ssl.SSLError as e:
+            log(f"TLS HANDSHAKE FAIL {peer}: {e}")
         except socket.timeout:
-            log(f"{peer}: peek timeout")
-            try:
-                conn.close()
-            except Exception:
-                pass
+            log(f"{peer}: timeout before first bytes")
         except Exception as e:
             log(f"{peer}: dispatch error {e!r}")
+        finally:
             try:
                 conn.close()
             except Exception:
@@ -3348,11 +2891,11 @@ def main():
     load_state()
     load_cloud_history()
     log(f"=== fakecloud v3.0 up  http=:{HTTP_PORT} tls=:{TLS_PORT} fake_ip={FAKE_IP} "
-        f"aes={'pycryptodome' if HAVE_AES else 'builtin'} cert={CERT}")
-    ctxs = make_ssl_ctxs() if TLS_PORT > 0 else None
-    threading.Thread(target=Mux(HTTP_PORT, None).serve, daemon=True).start()
-    if ctxs:
-        threading.Thread(target=Mux(TLS_PORT, ctxs).serve, daemon=True).start()
+        f"cert={CERT}")
+    signal.signal(signal.SIGTERM, lambda *_: (save_state(), os._exit(0)))
+    threading.Thread(target=Mux(HTTP_PORT).serve, daemon=True).start()
+    if TLS_PORT > 0:
+        threading.Thread(target=Mux(TLS_PORT, make_ssl_ctx()).serve, daemon=True).start()
     else:
         log("TLS listener DISABLED (TLS_PORT=0)")
     threading.Thread(target=nextdns_watchdog, daemon=True).start()
