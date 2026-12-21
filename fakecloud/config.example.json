@@ -1,5 +1,4 @@
 {
-  "http_relay": true,
   "list_get_answer": null,
   "sync_setting": {
     "mapIntv": 1,
@@ -7,15 +6,5 @@
     "statusIntv": 1
   },
   "forward_apps": true,
-  "debug_capture": false,
-  "relay_paths": [
-    "/clean/ad/",
-    "/clean/devuser/",
-    "/clean/activity/",
-    "/clean/modelalias.json",
-    "/clean/errorInfo",
-    "/app/",
-    "/clean/consume/",
-    "/common/common/getModelInfo"
-  ]
+  "debug_capture": false
 }

@@ -202,11 +202,6 @@ The app and robot use different push keys. The local `/common/user/login`
 response issues and stores `app_pushkey` and `app_sid` automatically, and the
 local `/clean/bind/bind` response describes the configured S7.
 
-On an existing installation, inspect `data/config.json` and remove
-`/common/user/`, `/clean/bind`, and the broad `/clean/record/` entry from
-`relay_paths`. These paths are local in the current `config.example.json`.
-Restart the container after changing the file.
-
 1. Enable Tailscale and its DNS on the iPhone.
 2. Force-close and reopen the 360 app, then sign in through the app.
 3. Open the robot page and wait about 20 seconds.
@@ -296,14 +291,13 @@ disk space quickly.
 ### App shows the robot but no battery or map
 
 Sign out and back in locally so the app receives the latest `app_pushkey` and
-`app_sid`. Wait about 20 seconds after reopening the robot page. If login itself
-fails, verify that `/common/user/` is not in `relay_paths`.
+`app_sid`. Wait about 20 seconds after reopening the robot page.
 
 ### App cannot sign in locally
 
-Remove `/common/user/` and `/clean/bind` from `relay_paths`, restart the
-container, and retry. Local sign-in does not require a real vendor account, SMS,
-or captcha.
+Check `docker compose logs fakecloud` for `[UNKNOWN path, generic answer]` lines
+during sign-in: those requests have no local handler yet. Local sign-in does not
+require a real vendor account, SMS, or captcha.
 
 ### App works at home but not away
 
