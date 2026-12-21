@@ -2146,9 +2146,7 @@ def fake_response(method, path, headers, body, c, local_ip=""):
         if not ROBOT_PUSH.get("conn"):
             # errno:212 = "robot is offline" (the real cloud's answer shape)
             return 200, "application/json", jbody(212, {"taskid": taskid}, "Kehrroboter ist offline")
-        if data == "" or data == "{}":   # bare status query (app polls 20001): just report online
-            return 200, "application/json", jbody(0, {"taskid": taskid})
-        ok = send_robot_command(it, data, usid=app_sid or "app", taskid=taskid)
+        ok = send_robot_command(it, data or "{}", usid=app_sid or "app", taskid=taskid)
         log(f"   app cmd/send infoType={it} -> {'sent' if ok else 'FAILED'}")
         return 200, "application/json", jbody(0 if ok else 212,
                                               {"taskid": taskid},
@@ -2288,6 +2286,8 @@ def fake_response(method, path, headers, body, c, local_ip=""):
                 return 200, "application/json", jbody(100, errmsg="Map is not available")
         record["SN"] = ROBOT_SN
         return 200, "application/json", jbody(0, {"record": record})
+    if path.startswith("/common/share/"):
+        return 200, "application/json", jbody(0, {"list": []})
     if path.startswith("/clean/ad/applist"):
         return 200, "application/json", jbody(0, {"data": []})
     if path.startswith("/clean/record/statis") or path.startswith("/clean/record/allStatis"):
