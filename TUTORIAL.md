@@ -112,13 +112,10 @@ Install the generated certificate and key under the names expected by Compose:
 ```bash
 cp nas-name.tailnet-name.ts.net.crt le.crt
 cp nas-name.tailnet-name.ts.net.key le.key
-cp le.crt fakecloud.crt
-cp le.key fakecloud.key
-chmod 600 le.key fakecloud.key
+chmod 600 le.key
 ```
 
-`le.crt` should contain the full certificate chain. The two `fakecloud.*` files
-are the local fallback pair; using another copy of the public pair is sufficient.
+`le.crt` should contain the full certificate chain.
 
 ## 6. Start the containers
 
@@ -224,19 +221,18 @@ For deliberate first-time Wi-Fi pairing through the robot's AP, see the
 experimental `provision.py` instructions in `fakecloud/README.md`. That workflow
 is separate from app sign-in and is not needed for an already paired robot.
 
-## 10. Test local command injection
+## 10. Test a raw robot command
 
 This optional test makes the robot announce its location without starting a
 cleaning cycle:
 
 ```bash
-cd 360-cloud/fakecloud
-printf '%s\n' '{"infoType":"21020","data":{"ctrlCode":3010}}' | \
-  sudo docker compose exec -T fakecloud sh -c 'cat > /data/pushcmd.json'
+curl -H "Authorization: Bearer $PWA_TOKEN" \
+  -d '{"infoType":"21020","data":{"ctrlCode":3010}}' \
+  https://nas-name.tailnet-name.ts.net/pwa/api/raw
 ```
 
-The service reads and deletes the file within about two seconds. The robot
-should acknowledge the command in the log and play its location sound.
+The robot should acknowledge the command in the log and play its location sound.
 
 Common command IDs include:
 
@@ -263,7 +259,7 @@ sudo ./tailnet-dnat.sh
 
 ### Renew the certificate
 
-Replace `le.crt`, `le.key`, `fakecloud.crt`, and `fakecloud.key` before the
+Replace `le.crt` and `le.key` before the
 public certificate expires, then recreate the container:
 
 ```bash

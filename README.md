@@ -50,8 +50,6 @@ the hostname. A certificate issued for your Tailscale hostname works.
 2. Add certificates to `fakecloud/`:
 
    - `le.crt` and `le.key`: publicly trusted certificate and private key
-   - `fakecloud.crt` and `fakecloud.key`: local fallback certificate; these may
-     be copies of the public pair
 
    The certificate and key filenames are excluded from Git.
 
@@ -76,7 +74,7 @@ the hostname. A certificate issued for your Tailscale hostname works.
 6. Reboot the robot so it registers with the local cloud.
 
 See [fakecloud/README.md](fakecloud/README.md) for architecture, app credentials,
-certificate renewal, command injection, troubleshooting, and rollback.
+certificate renewal, raw robot commands, troubleshooting, and rollback.
 
 ## Local PWA
 
