@@ -16,7 +16,7 @@ For a complete from-scratch walkthrough, follow [TUTORIAL.md](TUTORIAL.md).
 - Authenticated local backup import/export for saved maps and captured cleaning history
 - Native Home Assistant vacuum and consumable entities with live updates
 - Remote app access through Tailscale
-- Firmware-update blocking and optional relay to the real 360 cloud
+- Firmware-update blocking; nothing is relayed to the 360 cloud
 
 The official app can sign in with locally issued credentials and bind to the robot
 without contacting the vendor. Initial AP Wi-Fi provisioning is a separate,
@@ -162,12 +162,11 @@ reachable from Home Assistant over your LAN or private overlay network.
 
 ## Official app login
 
-With the supplied `config.example.json`, `/common/user/` and `/clean/bind/` are
-handled locally. The service returns a new local SID and app `pushKey`, so the
-official app does not need a vendor login, SMS, or captcha. Existing deployments
-should remove `/common/user/`, `/clean/bind`, and the broad `/clean/record/`
-entry from `relay_paths` in `data/config.json`. Keep the service private: local
-sign-in does not authenticate against a vendor account.
+Every request is answered locally, including `/common/user/` and `/clean/bind/`.
+The service returns a new local SID and app `pushKey`, so the official app does
+not need a vendor login, SMS, or captcha. Paths without a local handler get a
+generic success answer and are logged as `[UNKNOWN path, generic answer]`. Keep
+the service private: local sign-in does not authenticate against a vendor account.
 
 ## Privacy
 

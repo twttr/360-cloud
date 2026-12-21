@@ -8,7 +8,7 @@ connection is detected by its first bytes: TLS, HTTP, or push (0x0005).
   * robot endpoints: register issues our sid+pushKey, list/get points the push
     channel at us, OTA blocked (hasNew:0)
   * push channel terminated locally (AES-128-CBC with pushKey[:16])
-  * app endpoints faked; non-faked HTTP paths relayed to the real 360 cloud
+  * app endpoints answered locally; nothing is relayed to the 360 cloud
   * authenticated PWA (/pwa) with status, map, controls and live events
   * live config re-read from CONFIG_FILE (see config.example.json)
 """
@@ -31,7 +31,7 @@ import threading
 import time
 import urllib.request
 from fractions import Fraction
-from urllib.parse import parse_qs, urlencode
+from urllib.parse import parse_qs
 from zoneinfo import ZoneInfo
 
 D = os.path.dirname(os.path.abspath(__file__))
@@ -73,7 +73,6 @@ def log(msg):
 
 _CFG = {"mtime": 0, "cfg": {}}
 DEFAULT_CFG = {
-    "http_relay": True,
     "list_get_answer": None,      # None -> f"{FAKE_IP}:{TLS_PORT}"
     "debug_capture": False,
 }
@@ -93,40 +92,6 @@ def cfg():
     out = dict(DEFAULT_CFG)
     out.update(_CFG["cfg"])
     return out
-
-
-# ------------------------------------------------------------- DNS (DoH)
-
-_DNS_CACHE = {}
-DNS_FALLBACK = {
-    "q.smart.360.cn": ["104.192.110.218", "47.254.134.172", "47.254.131.120"],
-    "mdm.openapi.360.cn": ["104.192.110.216"],
-    "ota5.jia.360.cn": ["104.192.110.244", "101.198.192.69"],
-}
-
-
-def real_ip(host):
-    """Resolve via DoH (local DNS is poisoned by our own rewrites)."""
-    ent = _DNS_CACHE.get(host)
-    if ent and time.time() < ent[1]:
-        return ent[0]
-    ip = None
-    try:
-        req = urllib.request.Request(
-            f"https://1.1.1.1/dns-query?name={host}&type=A",
-            headers={"accept": "application/dns-json"})
-        with urllib.request.urlopen(req, timeout=5) as r:
-            for a in json.loads(r.read()).get("Answer", []):
-                if a.get("type") == 1:
-                    ip = a["data"]
-                    break
-    except Exception as e:
-        log(f"DoH failed for {host}: {e}")
-    if not ip:
-        ip = (DNS_FALLBACK.get(host) or [None])[0]
-    if ip:
-        _DNS_CACHE[host] = (ip, time.time() + 300)
-    return ip
 
 
 # ------------------------------------------------------------- AES (pushKey[:16] is key and IV)
@@ -332,107 +297,11 @@ def update_cleaning_history(status):
     STATE["history_updated_at"] = int(time.time() * 1000)
 
 
-def import_cloud_history(payload):
-    data = payload.get("data") if isinstance(payload, dict) else None
-    records = data.get("list") if isinstance(data, dict) else None
-    if not isinstance(records, list):
-        return 0
-    history = STATE.setdefault("history", [])
-    known_ids = {record.get("id") for record in history if isinstance(record, dict)}
-    imported = 0
-    for record in records:
-        if not isinstance(record, dict):
-            continue
-        clean_id = record.get("cleanId")
-        started = record.get("startTime")
-        duration = record.get("cleanTime")
-        if (not clean_id
-                or any(not isinstance(value, (int, float)) or isinstance(value, bool)
-                       or not math.isfinite(value) for value in (started, duration))
-                or started < 0 or duration < 0):
-            continue
-        started_at = int(started * 1000)
-        record_id = f"{clean_id}:{started_at}"
-        if record_id in known_ids:
-            continue
-        history.append({
-            "id": record_id,
-            "startedAt": started_at,
-            "endedAt": int((started + duration) * 1000),
-            "cleanArea": record.get("cleanArea", 0),
-            "cleanTime": duration,
-            "mode": record.get("subMode") or record.get("mode"),
-            "track": [],
-        })
-        known_ids.add(record_id)
-        imported += 1
-    if imported:
-        history.sort(key=lambda record: record.get("startedAt", 0))
-        del history[:-100]
-        STATE["history_updated_at"] = int(time.time() * 1000)
-        save_state()
-        pwa_publish()
-        log(f"   -> imported {imported} cloud history run(s)")
-    return imported
-
-
-def load_cloud_history():
-    path = os.path.join(DATA_DIR, "cloud_history.json")
-    try:
-        with open(path) as f:
-            import_cloud_history(json.load(f))
-        os.remove(path)
-    except FileNotFoundError:
-        pass
-    except (OSError, ValueError, AttributeError) as error:
-        log(f"cloud history import failed: {error!r}")
-
-
 def find_history_record(record_id):
     if not isinstance(record_id, str) or len(record_id) > 200:
         return None
     return next((record for record in STATE.get("history", [])
                  if record.get("id") == record_id), None)
-
-
-def import_cloud_record(payload, clean_id=""):
-    data = payload.get("data") if isinstance(payload, dict) else None
-    cloud_record = data.get("record") if isinstance(data, dict) else None
-    if not isinstance(cloud_record, dict):
-        return None
-    clean_id = cloud_record.get("cleanId") or clean_id
-    if not clean_id:
-        return None
-    record = next((item for item in STATE.get("history", [])
-                   if item.get("id", "").rsplit(":", 1)[0] == clean_id), None)
-    if record is None:
-        return None
-    points = cloud_record.get("posArray")
-    track = []
-    if isinstance(points, list):
-        for point in points[:10000]:
-            if (isinstance(point, list) and len(point) >= 2
-                    and all(isinstance(value, (int, float)) and not isinstance(value, bool)
-                            and math.isfinite(value) for value in point[:2])):
-                track.append(point[:2])
-    map_document = copy.deepcopy(cloud_record)
-    map_document.pop("posArray", None)
-    map_document["cleanId"] = clean_id
-    if map_document.get("map") and map_document.get("width") and map_document.get("height"):
-        record["map"] = map_document
-        record["track"] = track
-    if isinstance(cloud_record.get("start"), (int, float)):
-        record["startedAt"] = int(cloud_record["start"] * 1000)
-    if isinstance(cloud_record.get("end"), (int, float)):
-        record["endedAt"] = int(cloud_record["end"] * 1000)
-    if isinstance(cloud_record.get("sweep"), (int, float)):
-        record["cleanArea"] = cloud_record["sweep"]
-    if isinstance(cloud_record.get("cleanTime"), (int, float)):
-        record["cleanTime"] = cloud_record["cleanTime"]
-    save_state()
-    pwa_publish()
-    log(f"   -> imported recording {clean_id} with {len(track)} trail point(s)")
-    return record
 
 
 def validate_map_document(document):
@@ -2441,100 +2310,6 @@ def fake_response(method, path, headers, body, c, local_ip=""):
     return 200, "application/json", jbody(0)
 
 
-def relay_http(method, path, headers, body, peer):
-    """Reverse-proxy to the real host (DNS via DoH)."""
-    host = headers.get("host", "").split(":")[0]
-    if not host:
-        return 502, "application/json", jbody(502, {"err": "no host"})
-    ip = real_ip(host)
-    if not ip:
-        return 502, "application/json", jbody(502, {"err": f"no ip for {host}"})
-    try:
-        ctx = ssl.create_default_context()
-        ctx.check_hostname = False
-        ctx.verify_mode = ssl.CERT_NONE
-        s = socket.create_connection((ip, 443), timeout=10)
-        ts = ctx.wrap_socket(s, server_hostname=host)
-        ts.settimeout(15)
-        hdrs = "".join(f"{k}: {v}\r\n" for k, v in headers.items())
-        req = f"{method} {path} HTTP/1.1\r\n{hdrs}\r\n".encode() + body
-        ts.sendall(req)
-        buf = b""
-        while b"\r\n\r\n" not in buf:
-            chunk = ts.recv(65536)
-            if not chunk:
-                raise ConnectionError("short read")
-            buf += chunk
-        head, buf = buf.split(b"\r\n\r\n", 1)
-        status = int(head.split(b" ")[1])
-        rh = {}
-        for ln in head.split(b"\r\n")[1:]:
-            if b": " in ln:
-                k, v = ln.split(b": ", 1)
-                rh[k.decode("latin1").lower()] = v.decode("latin1")
-        clen = int(rh.get("content-length", "-1"))
-        rbody = buf
-        if clen >= 0:
-            while len(rbody) < clen:
-                chunk = ts.recv(65536)
-                if not chunk:
-                    break
-                rbody += chunk
-            rbody = rbody[:clen]
-        else:  # no length: read till close
-            ts.settimeout(5)
-            try:
-                while True:
-                    chunk = ts.recv(65536)
-                    if not chunk:
-                        break
-                    rbody += chunk
-            except Exception:
-                pass
-        ts.close()
-        if path.startswith("/clean/record/getList"):
-            cookie = headers.get("cookie", "")
-            if cookie and len(cookie) <= 8192:
-                STATE["app_cookie"] = cookie
-                query = parse_qs(path.partition("?")[2])
-                STATE["app_request_params"] = {
-                    key: query[key][0] for key in ("countryId", "from", "lang", "mcc")
-                    if query.get(key)}
-                save_state()
-            try:
-                import_cloud_history(json.loads(rbody))
-            except (ValueError, AttributeError) as error:
-                log(f"   cloud history import failed: {error!r}")
-        if path.startswith("/clean/record/getOne"):
-            try:
-                clean_id = parse_qs(path.partition("?")[2]).get("cleanId", [""])[0]
-                import_cloud_record(json.loads(rbody), clean_id)
-            except (ValueError, AttributeError) as error:
-                log(f"   cloud recording import failed: {error!r}")
-        if path.startswith("/common/user/login"):
-            try:
-                login_data = json.loads(rbody).get("data", {})
-                if login_data.get("pushKey"):
-                    STATE["app_pushkey"] = login_data["pushKey"]
-                    STATE["app_sid"] = login_data.get("sid")
-                    save_state()
-                    log("   captured app pushKey from real login")
-            except (ValueError, AttributeError) as e:
-                log(f"   app login capture failed: {e!r}")
-        if cfg().get("debug_capture"):
-            try:
-                fn = os.path.join(LOGDIR, "relay_%s.bin" % datetime.datetime.now().strftime("%H%M%S_%f"))
-                with open(fn, "wb") as f:
-                    f.write(rbody)
-            except Exception:
-                pass
-        log(f"   -> RELAYED {method} {host}{path} -> {status} {len(rbody)}B  head: {rbody[:200]!r}")
-        return status, rh.get("content-type", "application/octet-stream"), rbody
-    except Exception as e:
-        log(f"   relay {host} failed: {e!r}")
-        return 502, "application/json", jbody(502, {"err": str(e)})
-
-
 CRLF = b"\r\n"
 
 
@@ -2572,10 +2347,9 @@ def http_loop(conn, peer, first_chunk):
             if pwa_handle_http(conn, m, p, headers, body, peer):
                 return
             c = cfg()
-            relay_forced = any(p.startswith(x) for x in (c.get("relay_paths") or []))
-            faked = (any(p.startswith(x) for x in FAKED_PREFIXES)) and not relay_forced
+            known = any(p.startswith(x) for x in FAKED_PREFIXES)
             log(f"HTTP {m} {p}  Host={headers.get('host','?')}  from={peer}  len={len(body)}"
-                f"{'  [FAKE]' if faked else '  [RELAY]' if c['http_relay'] else '  [FAKE/generic]'}")
+                f"{'' if known else '  [UNKNOWN path, generic answer]'}")
             if c.get("debug_capture"):
                 log(f"   hdrs: {json.dumps(headers)[:400]}")
             if body and c.get("debug_capture"):
@@ -2583,12 +2357,7 @@ def http_loop(conn, peer, first_chunk):
                 with open(fn, "wb") as f:
                     f.write(body)
                 log(f"   body[{len(body)}] -> {fn}  head: {body[:300]!r}")
-            if faked:
-                status, ctype, resp = fake_response(m, p, headers, body, c, conn.getsockname()[0])
-            elif c["http_relay"]:
-                status, ctype, resp = relay_http(m, p, headers, body, peer)
-            else:
-                status, ctype, resp = 200, "application/json", jbody(0)
+            status, ctype, resp = fake_response(m, p, headers, body, c, conn.getsockname()[0])
             # uploads (multipart) get Connection: close — embedded clients often
             # read-to-close and mis-handle keep-alive on big posts
             is_upload = "multipart/form-data" in headers.get("content-type", "")
@@ -2597,8 +2366,7 @@ def http_loop(conn, peer, first_chunk):
             out = (b"HTTP/1.1 %d OK\r\nContent-Type: %s\r\nContent-Length: %d\r\n"
                    b"Connection: %s\r\n\r\n") % (status, ctype.encode(), len(resp), conn_hdr) + resp
             conn.sendall(out)
-            if faked:
-                log(f"   -> {status} {len(resp)}B  {resp[:200]!r}")
+            log(f"   -> {status} {len(resp)}B  {resp[:200]!r}")
             if close_after:
                 try:
                     conn.close()
@@ -2889,7 +2657,6 @@ def main():
     if not FAKE_IP:
         FAKE_IP = lan_ip()
     load_state()
-    load_cloud_history()
     log(f"=== fakecloud v3.0 up  http=:{HTTP_PORT} tls=:{TLS_PORT} fake_ip={FAKE_IP} "
         f"cert={CERT}")
     signal.signal(signal.SIGTERM, lambda *_: (save_state(), os._exit(0)))

@@ -2,7 +2,7 @@
 
 Local cloud for the 360 Smart S7. The service terminates the robot's HTTPS and
 push protocols, issues the robot its own session credentials, relays commands,
-and forwards telemetry to the official app.
+and forwards telemetry to the official app. Nothing is forwarded to the 360 cloud.
 
 ## Architecture
 
@@ -200,9 +200,7 @@ The app encrypts its push session with the locally issued `pushKey` from
 `/common/user/login`. The service stores the matching `app_pushkey` and
 `app_sid` automatically, so vendor credential capture is not needed.
 
-The supplied `config.example.json` handles `/common/user/`, `/clean/bind/`, and
-`/clean/record/` locally. On an existing installation, remove those entries from
-`relay_paths` in `data/config.json`, then restart the container. Local sign-in
+Local sign-in
 accepts the app's submitted credentials without vendor account verification, SMS,
 or captcha; keep the service accessible only on trusted networks.
 
