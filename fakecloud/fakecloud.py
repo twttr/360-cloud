@@ -121,6 +121,7 @@ STATE = {"sid": None, "pushkey": None, "app_pushkey": None,
          "last_status": None, "last_map_meta": None, "map_requested_at": 0}
 APP_PUSH_CLIENTS = []          # sockets of app push connections (product 60009)
 APP_PUSH_LOCK = threading.Lock()
+COMPOSITE_REQUESTS = {}
 ROBOT_PUSH = {"conn": None, "lock": threading.Lock(), "seq": {"seq": 0x5A61111111111111}}
 SCHEDULE_LOCK = threading.Lock()
 SAVED_MAPS_LOCK = threading.Lock()
@@ -1943,6 +1944,50 @@ def send_robot_command(info_type, data, usid="app", taskid=None, raw=False):
         return False
 
 
+def remember_composite_request(taskid, data):
+    try:
+        requested = [str(command["infoType"]) for command in json.loads(data)["cmds"]]
+    except (ValueError, KeyError, TypeError):
+        return
+    while len(COMPOSITE_REQUESTS) >= 32:
+        COMPOSITE_REQUESTS.pop(next(iter(COMPOSITE_REQUESTS)), None)
+    COMPOSITE_REQUESTS[taskid] = requested
+    log(f"   composite 30000 taskid={taskid} requests={','.join(requested)}")
+
+
+def stored_composite_answers():
+    document = load_json(MAP_FILE)
+    if not isinstance(document, dict) or not document.get("map"):
+        return {}
+    answers = {"21014": document}
+    if document.get("chargeHandlePos"):
+        answers["21008"] = {"pos": document["chargeHandlePos"],
+                            "head": document.get("chargeHandlePhi", 0)}
+    return answers
+
+
+def complete_composite_reply(taskid, reply):
+    """The robot leaves the map (21014) and charger (21008) out of its 30000
+    reply and uploads the map as a separate event, so the app's request times out."""
+    requested = COMPOSITE_REQUESTS.pop(taskid, None)
+    result = reply.get("data")
+    if not requested or not isinstance(result, dict):
+        return reply
+    commands = result.get("cmds") or []
+    answered = [str(command.get("infoType")) for command in commands]
+    stored = stored_composite_answers()
+    filled = [it for it in requested if it not in answered and it in stored]
+    log(f"   composite 30000 taskid={taskid} robot answered={','.join(answered)} "
+        f"filled from stored map={','.join(filled) or '-'}")
+    if not filled:
+        return reply
+    return {**reply, "data": {
+        **result,
+        "cmds": commands + [{"message": "ok", "infoType": int(it), "data": stored[it]}
+                            for it in filled],
+        "fastCmds": (result.get("fastCmds") or []) + [int(it) for it in filled]}}
+
+
 def forward_to_apps(info_type, data_str, event=4, taskid=None, create_time=None):
     """Forward a robot status/event to all connected app push channels,
     wrapped the way the real cloud wraps it (stonegray's captured format)."""
@@ -2086,8 +2131,12 @@ def fake_response(method, path, headers, body, c, local_ip=""):
                 save_state()
             if it:
                 pwa_publish()
+                app_data = params["data"][0]
+                if str(it) == "30000":
+                    app_data = json.dumps(complete_composite_reply(
+                        params.get("taskid", [None])[0], evt), ensure_ascii=False)
                 forward_to_apps(
-                    it, params["data"][0],
+                    it, app_data,
                     event=10 if path.startswith("/clean/cmd/response") else 4,
                     taskid=params.get("taskid", [None])[0],
                     create_time=params.get("createtime", [None])[0])
@@ -2146,6 +2195,8 @@ def fake_response(method, path, headers, body, c, local_ip=""):
         if not ROBOT_PUSH.get("conn"):
             # errno:212 = "robot is offline" (the real cloud's answer shape)
             return 200, "application/json", jbody(212, {"taskid": taskid}, "Kehrroboter ist offline")
+        if it == "30000":
+            remember_composite_request(taskid, data)
         ok = send_robot_command(it, data or "{}", usid=app_sid or "app", taskid=taskid)
         log(f"   app cmd/send infoType={it} -> {'sent' if ok else 'FAILED'}")
         return 200, "application/json", jbody(0 if ok else 212,
