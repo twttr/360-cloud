@@ -122,6 +122,8 @@ STATE = {"sid": None, "pushkey": None, "app_pushkey": None,
 APP_PUSH_CLIENTS = []          # sockets of app push connections (product 60009)
 APP_PUSH_LOCK = threading.Lock()
 COMPOSITE_REQUESTS = {}
+HELD_REPLIES = []
+HELD_REPLY_SECONDS = 30
 ROBOT_PUSH = {"conn": None, "lock": threading.Lock(), "seq": {"seq": 0x5A61111111111111}}
 SCHEDULE_LOCK = threading.Lock()
 SAVED_MAPS_LOCK = threading.Lock()
@@ -1988,13 +1990,40 @@ def complete_composite_reply(taskid, reply):
         "fastCmds": (result.get("fastCmds") or []) + [int(it) for it in filled]}}
 
 
-def forward_to_apps(info_type, data_str, event=4, taskid=None, create_time=None):
+def drop_expired_replies():
+    oldest_kept = time.monotonic() - HELD_REPLY_SECONDS
+    while HELD_REPLIES and HELD_REPLIES[0][0] < oldest_kept:
+        _, info_type, _, _, taskid, _ = HELD_REPLIES.pop(0)
+        log(f"   expired held reply infoType={info_type} taskid={taskid}")
+
+
+def add_app_client(conn):
+    """Register an app push channel and return the replies held for it."""
+    with APP_PUSH_LOCK:
+        APP_PUSH_CLIENTS.append(conn)
+        drop_expired_replies()
+        held = list(HELD_REPLIES)
+        HELD_REPLIES.clear()
+    return held
+
+
+def flush_held_replies(held):
+    for _, info_type, data_str, event, taskid, create_time in held:
+        log(f"   flushing held reply infoType={info_type} taskid={taskid}")
+        forward_to_apps(info_type, data_str, event, taskid, create_time)
+
+
+def forward_to_apps(info_type, data_str, event=4, taskid=None, create_time=None, hold=False):
     """Forward a robot status/event to all connected app push channels,
     wrapped the way the real cloud wraps it (stonegray's captured format)."""
     if not cfg().get("forward_apps", True):
         return
     with APP_PUSH_LOCK:
         clients = list(APP_PUSH_CLIENTS)
+        if not clients and hold:
+            drop_expired_replies()
+            HELD_REPLIES.append((time.monotonic(), info_type, data_str, event, taskid, create_time))
+            log(f"   held reply infoType={info_type} taskid={taskid}: no app client")
     if not clients:
         return
     envelope = {
@@ -2139,7 +2168,9 @@ def fake_response(method, path, headers, body, c, local_ip=""):
                     it, app_data,
                     event=10 if path.startswith("/clean/cmd/response") else 4,
                     taskid=params.get("taskid", [None])[0],
-                    create_time=params.get("createtime", [None])[0])
+                    create_time=params.get("createtime", [None])[0],
+                    hold=(path.startswith("/clean/cmd/response")
+                          and params.get("usid", ["pwa"])[0] != "pwa"))
         except Exception:
             pass
         return 200, "application/json", jbody(0)
@@ -2551,9 +2582,9 @@ def push_local(conn, peer, first_chunk):
                     pwa_publish()
                     log(f"PUSH {peer} -> robot login accepted; command channel armed")
                 else:
-                    with APP_PUSH_LOCK:
-                        APP_PUSH_CLIENTS.append(conn)
+                    held = add_app_client(conn)
                     log(f"PUSH {peer} -> app login accepted; {len(APP_PUSH_CLIENTS)} app client(s)")
+                    flush_held_replies(held)
                 session["activity"] = time.monotonic()
                 continue
             # types 0x0003 (data) / 0x0004 (ack): len(2) + ack string
