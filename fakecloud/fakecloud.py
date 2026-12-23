@@ -14,6 +14,7 @@ connection is detected by its first bytes: TLS, HTTP, or push (0x0005).
 """
 
 import base64
+import collections
 import copy
 import datetime
 import hashlib
@@ -122,6 +123,7 @@ STATE = {"sid": None, "pushkey": None, "app_pushkey": None,
 APP_PUSH_CLIENTS = []          # sockets of app push connections (product 60009)
 APP_PUSH_LOCK = threading.Lock()
 COMPOSITE_REQUESTS = {}
+AUTO_UPDATE_REQUESTS = collections.deque(maxlen=32)
 HELD_REPLIES = []
 HELD_REPLY_SECONDS = 30
 ROBOT_PUSH = {"conn": None, "lock": threading.Lock(), "seq": {"seq": 0x5A61111111111111}}
@@ -1996,6 +1998,14 @@ def complete_composite_reply(taskid, reply):
         "fastCmds": (result.get("fastCmds") or []) + [int(it) for it in filled]}}
 
 
+def answer_auto_update_request(taskid, reply):
+    """The robot answers 21034 with a 99999 that has no code, which leaves the
+    Android app's 21034 pending; code 0 is that app's own default (no update prompt)."""
+    AUTO_UPDATE_REQUESTS.remove(taskid)
+    log(f"   21034 taskid={taskid} robot answered=99999 sent as 21034 code=0")
+    return {**reply, "infoType": 21034, "data": {"code": 0}}
+
+
 def drop_expired_replies():
     oldest_kept = time.monotonic() - HELD_REPLY_SECONDS
     while HELD_REPLIES and HELD_REPLIES[0][0] < oldest_kept:
@@ -2170,6 +2180,9 @@ def fake_response(method, path, headers, body, c, local_ip=""):
                 if str(it) == "30000":
                     app_data = json.dumps(complete_composite_reply(
                         params.get("taskid", [None])[0], evt), ensure_ascii=False)
+                elif str(it) == "99999" and params.get("taskid", [None])[0] in AUTO_UPDATE_REQUESTS:
+                    it = 21034
+                    app_data = json.dumps(answer_auto_update_request(params["taskid"][0], evt))
                 forward_to_apps(
                     it, app_data,
                     event=10 if path.startswith("/clean/cmd/response") else 4,
@@ -2234,6 +2247,8 @@ def fake_response(method, path, headers, body, c, local_ip=""):
             return 200, "application/json", jbody(212, {"taskid": taskid}, "Kehrroboter ist offline")
         if it == "30000":
             remember_composite_request(taskid, data)
+        elif it == "21034":
+            AUTO_UPDATE_REQUESTS.append(taskid)
         ok = send_robot_command(it, data or "{}", usid=app_sid or "app", taskid=taskid)
         log(f"   app cmd/send infoType={it} -> {'sent' if ok else 'FAILED'}")
         return 200, "application/json", jbody(0 if ok else 212,

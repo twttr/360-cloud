@@ -106,6 +106,13 @@ assert app.is_silent()
 app_command("live", 21006)
 robot_reply("live", 21006)
 assert app.next_message()["taskid"] == "live"
+app_command("update", 21034)
+robot_reply("update", 99999)
+update = app.next_message()
+assert (update["taskid"], update["event"]) == ("update", 10)
+assert json.loads(update["data"]) == {"message": "ok", "infoType": 21034, "data": {"code": 0}}
+robot_reply("other", 99999)
+assert json.loads(app.next_message()["data"])["infoType"] == 99999
 app.close()
 
 fakecloud.HELD_REPLY_SECONDS = 0
