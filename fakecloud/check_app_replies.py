@@ -6,6 +6,7 @@ import os
 import socket
 import tempfile
 import threading
+from pathlib import Path
 from urllib.parse import urlencode
 
 os.environ.update(DATA_DIR=tempfile.mkdtemp(), ROBOT_SN="TESTROBOT",
@@ -36,11 +37,15 @@ def robot_reply(taskid, info_type, usid="app", data=None):
          data=json.dumps({"message": "ok", "infoType": info_type, "data": data or {}}))
 
 
+def connect():
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        client = socket.create_connection(server.getsockname())
+        return client, server.accept()[0]
+
+
 class AppConnection:
     def __init__(self):
-        with socket.create_server(("127.0.0.1", 0)) as server:
-            self.sock = socket.create_connection(server.getsockname())
-            served, _ = server.accept()
+        self.sock, served = connect()
         self.sock.settimeout(3)
         login = b"u:someone@60009"
         self.worker = threading.Thread(
@@ -120,5 +125,35 @@ app_command("late", 21006)
 robot_reply("late", 21006)
 app = AppConnection()
 assert app.is_silent() and not fakecloud.HELD_REPLIES
+
+
+def captured(kind):
+    return [path.read_bytes() for path in Path(fakecloud.LOGDIR).glob(f"{kind}_*.bin")]
+
+
+def http_get(path):
+    client, served = connect()
+    client.settimeout(3)
+    client.shutdown(socket.SHUT_WR)
+    fakecloud.http_loop(served, "app", f"GET {path} HTTP/1.1\r\nHost: test\r\n\r\n".encode())
+    served.close()
+    with client, client.makefile("rb") as answer:
+        return answer.read().split(b"\r\n\r\n", 1)[1]
+
+
+http_get("/clean/modelalias.json")
+assert not captured("apppush") and not captured("response")
+fakecloud.CONFIG_FILE = os.path.join(fakecloud.LOGDIR, "config.json")
+fakecloud.atomic_json(fakecloud.CONFIG_FILE, {"debug_capture": True})
+app_command("captured", 21006)
+robot_reply("captured", 21006)
+assert [json.loads(message) for message in captured("apppush")] == [app.next_message()]
+model_aliases = http_get("/clean/modelalias.json")
+assert len(model_aliases) > 200
+assert captured("response") == [b"app GET /clean/modelalias.json 200\n" + model_aliases]
+fakecloud.LOGDIR = "/nonexistent"
+app_command("disk", 21006)
+robot_reply("disk", 21006)
+assert app.next_message()["taskid"] == "disk"
 app.close()
 print("OK")

@@ -95,6 +95,20 @@ def cfg():
     return out
 
 
+def capture(kind, data):
+    """Save one message to LOGDIR while debug_capture is on; never break the reply over it."""
+    if not cfg().get("debug_capture"):
+        return
+    path = os.path.join(LOGDIR, f"{kind}_{datetime.datetime.now():%Y%m%d_%H%M%S_%f}.bin")
+    try:
+        with open(path, "wb") as f:
+            f.write(data)
+    except OSError as e:
+        log(f"   capture failed: {e}")
+        return
+    log(f"   {kind}[{len(data)}] -> {path}")
+
+
 # ------------------------------------------------------------- AES (pushKey[:16] is key and IV)
 
 def _key_bytes(pushkey):
@@ -2055,6 +2069,7 @@ def forward_to_apps(info_type, data_str, event=4, taskid=None, create_time=None,
     except Exception as e:
         log(f"   app-forward build failed: {e}")
         return
+    capture("apppush", json.dumps(envelope, ensure_ascii=False).encode())
     dead = []
     for c_ in clients:
         try:
@@ -2470,6 +2485,7 @@ def http_loop(conn, peer, first_chunk):
                    b"Connection: %s\r\n\r\n") % (status, ctype.encode(), len(resp), conn_hdr) + resp
             conn.sendall(out)
             log(f"   -> {status} {len(resp)}B  {resp[:200]!r}")
+            capture("response", f"{peer} {m} {p} {status}\n".encode() + resp)
             if close_after:
                 try:
                     conn.close()
