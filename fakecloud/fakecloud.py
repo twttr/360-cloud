@@ -1957,6 +1957,9 @@ def remember_composite_request(taskid, data):
     log(f"   composite 30000 taskid={taskid} requests={','.join(requested)}")
 
 
+COMPOSITE_REPLY_TYPES = {"21014": "20002"}
+
+
 def stored_composite_answers():
     document = load_json(MAP_FILE)
     if not isinstance(document, dict) or not document.get("map"):
@@ -1970,7 +1973,8 @@ def stored_composite_answers():
 
 def complete_composite_reply(taskid, reply):
     """The robot leaves the map (21014) and charger (21008) out of its 30000
-    reply and uploads the map as a separate event, so the app's request times out."""
+    reply and uploads the map as a separate event, so the app's request times out.
+    The Android app reads the map under 20002, the type the robot uploads it with."""
     requested = COMPOSITE_REQUESTS.pop(taskid, None)
     result = reply.get("data")
     if not requested or not isinstance(result, dict):
@@ -1978,15 +1982,17 @@ def complete_composite_reply(taskid, reply):
     commands = result.get("cmds") or []
     answered = [str(command.get("infoType")) for command in commands]
     stored = stored_composite_answers()
-    filled = [it for it in requested if it not in answered and it in stored]
+    filled = {COMPOSITE_REPLY_TYPES.get(it, it): stored[it]
+              for it in requested if it in stored and it not in answered}
+    filled = {it: data for it, data in filled.items() if it not in answered}
     log(f"   composite 30000 taskid={taskid} robot answered={','.join(answered)} "
         f"filled from stored map={','.join(filled) or '-'}")
     if not filled:
         return reply
     return {**reply, "data": {
         **result,
-        "cmds": commands + [{"message": "ok", "infoType": int(it), "data": stored[it]}
-                            for it in filled],
+        "cmds": commands + [{"message": "ok", "infoType": int(it), "data": data}
+                            for it, data in filled.items()],
         "fastCmds": (result.get("fastCmds") or []) + [int(it) for it in filled]}}
 
 

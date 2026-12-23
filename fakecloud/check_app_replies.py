@@ -97,7 +97,8 @@ app = AppConnection()
 first = app.next_message()
 assert (first["taskid"], first["event"]) == ("open", 10)
 composite = json.loads(first["data"])["data"]
-assert composite["fastCmds"] == [20001, 21014, 21008]
+assert composite["fastCmds"] == [20001, 20002, 21008]
+assert [command["infoType"] for command in composite["cmds"]] == [20001, 20002, 21008]
 assert composite["cmds"][1]["data"] == stored_map
 assert composite["cmds"][2]["data"] == {"pos": [-28, -277], "head": 1564}
 assert app.next_message()["taskid"] == "second"
