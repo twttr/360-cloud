@@ -19,6 +19,7 @@ import copy
 import datetime
 import hashlib
 import ipaddress
+import itertools
 import json
 import math
 import os
@@ -76,6 +77,7 @@ _CFG = {"mtime": 0, "cfg": {}}
 DEFAULT_CFG = {
     "list_get_answer": None,      # None -> f"{FAKE_IP}:{TLS_PORT}"
     "debug_capture": False,
+    "path_reply_test": False,
 }
 
 def cfg():
@@ -138,6 +140,9 @@ APP_PUSH_CLIENTS = []          # sockets of app push connections (product 60009)
 APP_PUSH_LOCK = threading.Lock()
 COMPOSITE_REQUESTS = {}
 AUTO_UPDATE_REQUESTS = collections.deque(maxlen=32)
+PATH_REPLY_VARIANTS = itertools.cycle(
+    ("unchanged", "string-type", "robot-header", "extend", "delayed", "empty-http-data", "all"))
+PATH_REPLY_TESTS = {}
 HELD_REPLIES = []
 HELD_REPLY_SECONDS = 30
 ROBOT_PUSH = {"conn": None, "lock": threading.Lock(), "seq": {"seq": 0x5A61111111111111}}
@@ -2020,6 +2025,40 @@ def answer_auto_update_request(taskid, reply):
     return {**reply, "infoType": 21034, "data": {"code": 0}}
 
 
+def start_path_reply_test(taskid):
+    while len(PATH_REPLY_TESTS) >= 32:
+        PATH_REPLY_TESTS.pop(next(iter(PATH_REPLY_TESTS)), None)
+    variant = PATH_REPLY_TESTS[taskid] = next(PATH_REPLY_VARIANTS)
+    log(f"   path reply test taskid={taskid} variant={variant} requested")
+    return variant
+
+
+def send_path_reply_variant(taskid, params, reply):
+    """The iPhone app shows the data of every reply but still times the command out
+    after 45 s. Each variant restores one difference from the robot's own reply or
+    from the real cloud, so the phone log shows which one the app accepts."""
+    variant = PATH_REPLY_TESTS.pop(taskid)
+    changes = {}
+    if variant in ("string-type", "all"):
+        changes["infoType"] = str(reply["infoType"])
+    if variant in ("extend", "all"):
+        changes["extend"] = {"taskid": taskid, "usid": params.get("usid", [""])[0]}
+    header = {}
+    if variant in ("robot-header", "all"):
+        header = {name: params[name][0] for name in
+                  ("infoType", "devType", "usid", "cmd_recv_time", "cmd_resp_time") if name in params}
+    data = json.dumps({**reply, **changes}, ensure_ascii=False) if changes else params["data"][0]
+
+    def send():
+        log(f"   path reply test taskid={taskid} variant={variant} sent")
+        forward_to_apps(21011, data, event=10, taskid=taskid, header=header)
+
+    if variant in ("delayed", "all"):
+        threading.Timer(1, send).start()
+    else:
+        send()
+
+
 def drop_expired_replies():
     oldest_kept = time.monotonic() - HELD_REPLY_SECONDS
     while HELD_REPLIES and HELD_REPLIES[0][0] < oldest_kept:
@@ -2043,7 +2082,8 @@ def flush_held_replies(held):
         forward_to_apps(info_type, data_str, event, taskid, create_time)
 
 
-def forward_to_apps(info_type, data_str, event=4, taskid=None, create_time=None, hold=False):
+def forward_to_apps(info_type, data_str, event=4, taskid=None, create_time=None, hold=False,
+                    header=None):
     """Forward a robot status/event to all connected app push channels,
     wrapped the way the real cloud wraps it (stonegray's captured format)."""
     if not cfg().get("forward_apps", True):
@@ -2057,6 +2097,7 @@ def forward_to_apps(info_type, data_str, event=4, taskid=None, create_time=None,
     if not clients:
         return
     envelope = {
+        **(header or {}),
         "createTime": str(create_time or int(time.time())),
         "data": data_str if isinstance(data_str, str) else json.dumps(data_str, ensure_ascii=False),
         "event": event,
@@ -2191,6 +2232,9 @@ def fake_response(method, path, headers, body, c, local_ip=""):
                 save_state()
             if it:
                 pwa_publish()
+                if params.get("taskid", [None])[0] in PATH_REPLY_TESTS:
+                    send_path_reply_variant(params["taskid"][0], params, evt)
+                    return 200, "application/json", jbody(0)
                 app_data = params["data"][0]
                 if str(it) == "30000":
                     app_data = json.dumps(complete_composite_reply(
@@ -2264,10 +2308,14 @@ def fake_response(method, path, headers, body, c, local_ip=""):
             remember_composite_request(taskid, data)
         elif it == "21034":
             AUTO_UPDATE_REQUESTS.append(taskid)
+        answer = {"taskid": taskid}
+        if it == "21011" and c.get("path_reply_test"):
+            if start_path_reply_test(taskid) in ("empty-http-data", "all"):
+                answer = {}
         ok = send_robot_command(it, data or "{}", usid=app_sid or "app", taskid=taskid)
         log(f"   app cmd/send infoType={it} -> {'sent' if ok else 'FAILED'}")
         return 200, "application/json", jbody(0 if ok else 212,
-                                              {"taskid": taskid},
+                                              answer,
                                               "Succeeded" if ok else "Kehrroboter ist offline")
     if path.startswith("/clean/record/setAreaSetting"):
         taskid = params.get("taskid", [""])[0] or secrets.token_hex(8)

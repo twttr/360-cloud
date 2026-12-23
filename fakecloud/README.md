@@ -45,6 +45,8 @@ on new connections. Important settings include:
 - `list_get_answer:null`: return interface-aware local push addresses
 - `forward_apps:true`: forward robot status and maps to connected apps
 - `debug_capture:false`: disable raw request, response and push captures
+- `path_reply_test:false`: diagnosis only; `true` answers the app's path requests
+  (21011) in rotating formats to find the one that stops its 45 s timeout
 
 Raw captures and verbose request headers can be enabled for diagnosis with
 `debug_capture:true`: `body_*` (requests), `response_*` (HTTP answers), `push_*`

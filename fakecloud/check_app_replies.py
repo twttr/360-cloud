@@ -6,6 +6,7 @@ import os
 import socket
 import tempfile
 import threading
+import time
 from pathlib import Path
 from urllib.parse import urlencode
 
@@ -151,6 +152,49 @@ assert [json.loads(message) for message in captured("apppush")] == [app.next_mes
 model_aliases = http_get("/clean/modelalias.json")
 assert len(model_aliases) > 200
 assert captured("response") == [b"app GET /clean/modelalias.json 200\n" + model_aliases]
+
+
+def path_request(taskid):
+    _, _, answer = fakecloud.fake_response(
+        "POST", "/clean/cmd/send", FORM,
+        urlencode({"infoType": "21011", "taskid": taskid, "data": "{}"}).encode(), fakecloud.cfg())
+    sent_at = time.monotonic()
+    post("/clean/cmd/response", infoType="21011", taskid=taskid, usid="app", devType="3",
+         data=json.dumps({"message": "ok", "infoType": 21011, "data": {"posArray": []}}))
+    message = app.next_message()
+    assert (message["taskid"], message["event"]) == (taskid, 10)
+    return json.loads(answer)["data"], message, json.loads(message["data"]), time.monotonic() - sent_at
+
+
+ENVELOPE = {"createTime", "data", "event", "sn", "taskid"}
+HEADER = {"infoType", "devType", "usid"}
+PLAIN = {"message": "ok", "infoType": 21011, "data": {"posArray": []}}
+
+
+def assert_reply(taskid, http_empty=False, header=False, extend=False, info_type=21011, delayed=False):
+    answer, message, data, waited = path_request(taskid)
+    assert answer == ({} if http_empty else {"taskid": taskid}), taskid
+    assert set(message) == ENVELOPE | (HEADER if header else set()), taskid
+    extra = {"extend": {"taskid": taskid, "usid": "app"}} if extend else {}
+    assert data == {**PLAIN, "infoType": info_type, **extra}, taskid
+    assert (waited > 0.9) == delayed, taskid
+
+
+assert_reply("switched off")
+assert not fakecloud.PATH_REPLY_TESTS
+fakecloud.atomic_json(fakecloud.CONFIG_FILE, {"path_reply_test": True, "debug_capture": True})
+os.utime(fakecloud.CONFIG_FILE, (1, 1))
+assert_reply("unchanged")
+assert_reply("string type", info_type="21011")
+assert_reply("robot header", header=True)
+assert_reply("extend", extend=True)
+assert_reply("delayed", delayed=True)
+assert_reply("empty http data", http_empty=True)
+assert_reply("all", http_empty=True, header=True, extend=True, info_type="21011", delayed=True)
+app_command("other command", 21006)
+robot_reply("other command", 21006)
+assert set(app.next_message()) == ENVELOPE
+assert not fakecloud.PATH_REPLY_TESTS
 fakecloud.LOGDIR = "/nonexistent"
 app_command("disk", 21006)
 robot_reply("disk", 21006)
