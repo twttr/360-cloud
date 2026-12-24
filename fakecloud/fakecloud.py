@@ -282,43 +282,71 @@ PWA_STATIC = {
 }
 
 
-def update_cleaning_history(status):
-    previous = STATE.get("last_status") or {}
-    duration = previous.get("cleanTime")
-    if not previous.get("cleanId") or not isinstance(duration, (int, float)) or duration <= 0:
+def is_docked(status):
+    return (status or {}).get("mode") in ("charge", "charging")
+
+
+def save_run(run, ended_at):
+    duration = run.get("cleanTime")
+    if not run.get("cleanId") or not isinstance(duration, (int, float)) or duration <= 0:
         return
-    current_time = status.get("cleanTime")
-    finished = status.get("cleanId") != previous.get("cleanId")
-    if isinstance(current_time, (int, float)) and current_time < duration:
-        finished = True
-    if not finished:
+    if not run.get("cleanArea") and duration < 60:
         return
-    ended_at = (status.get("timeStamp", 0) * 1000
-                if isinstance(status.get("timeStamp"), (int, float))
-                else int(time.time() * 1000))
     track = STATE.get("track") or {}
     started_at = track.get("startedAt") or int(ended_at - duration * 1000)
-    record_id = f"{previous['cleanId']}:{started_at}"
-    history = STATE.setdefault("history", [])
-    if any(record.get("id") == record_id for record in history):
+    record_id = f"{run['cleanId']}:{started_at}"
+    existing = find_history_record(record_id)
+    if existing and existing.get("cleanTime") == duration:
         return
     try:
         with open(MAP_FILE) as f:
             map_document = json.load(f)
     except (FileNotFoundError, ValueError):
         map_document = None
-    history.append({
+    record = {
         "id": record_id,
         "startedAt": started_at,
         "endedAt": ended_at,
-        "cleanArea": previous.get("cleanArea", 0),
+        "cleanArea": run.get("cleanArea", 0),
         "cleanTime": duration,
-        "mode": previous.get("lastSubMode") or previous.get("subMode"),
+        "mode": run.get("lastSubMode") or run.get("subMode"),
         "track": track.get("points", []),
         "map": map_document,
-    })
-    del history[:-100]
+    }
+    if existing:
+        existing.update(record)
+    else:
+        history = STATE.setdefault("history", [])
+        history.append(record)
+        del history[:-100]
     STATE["history_updated_at"] = int(time.time() * 1000)
+
+
+def status_time(status):
+    if isinstance(status.get("timeStamp"), (int, float)):
+        return int(status["timeStamp"] * 1000)
+    return int(time.time() * 1000)
+
+
+def save_replaced_run(status):
+    """Saves a run that never reached the dock once the next one starts."""
+    previous = STATE.get("last_status") or {}
+    duration, current_time = previous.get("cleanTime"), status.get("cleanTime")
+    restarted = (isinstance(current_time, (int, float)) and isinstance(duration, (int, float))
+                 and current_time < duration)
+    if restarted or status.get("cleanId") != previous.get("cleanId"):
+        save_run(previous, status_time(status))
+
+
+def save_docked_run(status):
+    track = STATE.get("track") or {}
+    if (not is_docked(status) or track.get("cleanId") != status.get("cleanId")
+            or not isinstance(status.get("cleanTime"), (int, float))):
+        return
+    ended_at = status_time(status)
+    if is_docked(STATE.get("last_status")):
+        ended_at = int(track["startedAt"] + status["cleanTime"] * 1000)
+    save_run(status, ended_at)
 
 
 def find_history_record(record_id):
@@ -2208,8 +2236,9 @@ def fake_response(method, path, headers, body, c, local_ip=""):
                     if remote_position:
                         status = dict(status)
                         status.update(remote_position)
-                    update_cleaning_history(status)
+                    save_replaced_run(status)
                     update_track(status)
+                    save_docked_run(status)
                 finished = STATE.get("history_updated_at") != history_before
                 STATE["last_status"] = status
                 STATE["last_status_at"] = int(time.time() * 1000)
