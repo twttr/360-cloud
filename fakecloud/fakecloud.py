@@ -782,6 +782,57 @@ def remote_control_watchdog():
         time.sleep(0.2)
 
 
+def map_rooms(document):
+    smart_area = document.get("smartArea") if isinstance(document, dict) else None
+    rooms = smart_area.get("value") if isinstance(smart_area, dict) else None
+    return [room for room in rooms if isinstance(room, dict)] if isinstance(rooms, list) else []
+
+
+def robot_room_names(document):
+    return {str(room.get("id")): room.get("name") for room in map_rooms(document)}
+
+
+def room_shapes(document):
+    return {str(room.get("id")): len(room.get("vertexs") or []) for room in map_rooms(document)}
+
+
+def custom_room_names(names, document):
+    robot_names = robot_room_names(document)
+    return {room_id: name for room_id, name in names.items() if name != robot_names.get(room_id)}
+
+
+def carry_room_names(previous, document):
+    """The robot gives a rotated or re-saved map a new id; names must follow the rooms."""
+    saved = STATE.setdefault("room_names", {})
+    map_id, previous_id = str(document.get("mapId")), str(previous.get("mapId"))
+    if (map_id == previous_id or not room_shapes(document)
+            or room_shapes(document) != room_shapes(previous)
+            or custom_room_names(saved.get(map_id, {}), document)):
+        return False
+    names = custom_room_names(saved.get(previous_id, {}), document)
+    if not names:
+        return False
+    saved[map_id] = names
+    log(f"   room names carried from map {previous_id} to {map_id}")
+    return True
+
+
+def restore_lost_room_names():
+    """Once: names set before carry_room_names existed stayed behind on an older map id."""
+    document = load_json(MAP_FILE)
+    if STATE.get("room_names_restored") or not isinstance(document, dict):
+        return
+    for entry in reversed(saved_map_entries()):
+        try:
+            previous = load_json(saved_map_path(entry["id"]))
+        except ValueError:
+            continue
+        if isinstance(previous, dict) and carry_room_names(previous, document):
+            break
+    STATE["room_names_restored"] = True
+    save_state()
+
+
 def remember_room_names(map_id, area_setting):
     if not isinstance(map_id, int) or isinstance(map_id, bool) or map_id < 0:
         return
@@ -791,6 +842,9 @@ def remember_room_names(map_id, area_setting):
     names = {str(room["id"]): room["name"] for room in rooms
              if isinstance(room, dict) and isinstance(room.get("id"), int)
              and isinstance(room.get("name"), str)}
+    document = load_json(MAP_FILE, {})
+    if document.get("mapId") == map_id:
+        names = custom_room_names(names, document)
     STATE.setdefault("room_names", {})[str(map_id)] = names
     save_state()
 
@@ -812,18 +866,16 @@ def persistent_room_names(map_id):
 def load_map_document():
     with open(MAP_FILE) as f:
         document = json.load(f)
+    robot_names = robot_room_names(document)
     pending = STATE.get("room_cleaning") or {}
     clean_id = document.get("cleanId") or document.get("cleanId2")
     if (pending.get("cleanId") == str(clean_id)
             and isinstance(pending.get("areaSetting"), dict)):
         document["smartArea"] = pending["areaSetting"]
     names = persistent_room_names(document.get("mapId"))
-    smart_area = document.get("smartArea")
-    rooms = smart_area.get("value") if isinstance(smart_area, dict) else None
-    if names and isinstance(rooms, list):
-        for room in rooms:
-            if isinstance(room, dict) and str(room.get("id")) in names:
-                room["name"] = names[str(room["id"])]
+    for room in map_rooms(document):
+        room_id = str(room.get("id"))
+        room["name"] = names.get(room_id) or robot_names.get(room_id) or room.get("name")
     return document
 
 
@@ -2019,6 +2071,7 @@ def store_map(document):
     previous = load_json(MAP_FILE)
     if previous and map_identity(previous) != map_identity(document):
         archive_current_map()
+        carry_room_names(previous, document)
     atomic_json(MAP_FILE, document)
     STATE["map_updated_at"] = int(time.time() * 1000)
     save_state()
@@ -2931,6 +2984,7 @@ def main():
     if not FAKE_IP:
         FAKE_IP = lan_ip()
     load_state()
+    restore_lost_room_names()
     log(f"=== fakecloud v3.0 up  http=:{HTTP_PORT} tls=:{TLS_PORT} fake_ip={FAKE_IP} "
         f"cert={CERT}")
     signal.signal(signal.SIGTERM, lambda *_: (save_state(), os._exit(0)))

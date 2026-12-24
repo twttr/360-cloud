@@ -11,6 +11,7 @@ fakecloud/*
 !fakecloud/README.md
 !fakecloud/check_app_replies.py
 !fakecloud/check_cleaning_history.py
+!fakecloud/check_room_names.py
 !fakecloud/config.example.json
 !fakecloud/consume_s7_*.json
 !fakecloud/dnsmasq.conf
