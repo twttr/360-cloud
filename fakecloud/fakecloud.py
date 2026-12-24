@@ -310,7 +310,7 @@ def save_run(run, ended_at):
         "cleanArea": run.get("cleanArea", 0),
         "cleanTime": duration,
         "mode": run.get("lastSubMode") or run.get("subMode"),
-        "track": track.get("points", []),
+        "track": run_points(track),
         "map": map_document,
     }
     if existing:
@@ -482,12 +482,84 @@ def update_track(status):
             started_at = int(status["timeStamp"] * 1000)
         if isinstance(clean_time, (int, float)):
             started_at -= int(clean_time * 1000)
-        track = {"cleanId": clean_id, "points": [], "startedAt": started_at}
+        track = {"cleanId": clean_id, "points": [], "startedAt": started_at,
+                 "previousPathId": (track.get("path") or {}).get("id")}
+    if not is_docked(status):
+        track.pop("pathComplete", None)
     points = track.setdefault("points", [])
     if not points or points[-1] != point:
         points.append(point)
         del points[:-10000]
     STATE["track"] = track
+
+
+MAX_PATH_POINTS = 10000
+PATH_POLL = {"run_state": None, "attempts": 0}
+
+
+def run_points(track):
+    """The robot's own path, or the reported positions while that is missing."""
+    positions = track.get("points", [])
+    path = (track.get("path") or {}).get("points", [])
+    return path if len(path) > len(positions) else positions
+
+
+def is_position(point):
+    return (isinstance(point, list) and len(point) == 2
+            and all(isinstance(value, (int, float)) and not isinstance(value, bool)
+                    and math.isfinite(value) for value in point))
+
+
+def store_path(data):
+    track = STATE.get("track")
+    if not track or track.get("pathComplete") or not isinstance(data, dict):
+        return
+    path_id, start, total = (data.get(key) for key in ("pathID", "startPos", "totalPoints"))
+    received = data.get("posArray") or []
+    if (any(not isinstance(value, int) or isinstance(value, bool) or value < 0
+            for value in (path_id, start, total))
+            or path_id == track.get("previousPathId")
+            or not isinstance(received, list) or not all(map(is_position, received))):
+        return
+    path = track.get("path") or {}
+    known = path.get("points", [])
+    if path.get("id") != path_id or total < len(known):
+        known = []
+    if start <= len(known) < start + len(received):
+        known = (known[:start] + received)[:MAX_PATH_POINTS]
+    track["path"] = {"id": path_id, "points": known}
+    if is_docked(STATE.get("last_status")) and len(known) >= min(total, MAX_PATH_POINTS):
+        track["pathComplete"] = True
+        record = find_history_record(f"{track['cleanId']}:{track['startedAt']}")
+        if record:
+            record["track"] = run_points(track)
+            STATE["history_updated_at"] = int(time.time() * 1000)
+        save_state()
+
+
+def request_path():
+    """Asks for the points still missing; gives up when an idle robot does not answer."""
+    track, status = STATE.get("track") or {}, STATE.get("last_status") or {}
+    if (not ROBOT_PUSH.get("conn") or not track or track.get("pathComplete")
+            or not status.get("cleanTime") or status.get("cleanId") != track.get("cleanId")):
+        return
+    run_state = (track["startedAt"], status["cleanTime"], is_docked(status))
+    if PATH_POLL["run_state"] != run_state:
+        PATH_POLL.update(run_state=run_state, attempts=0)
+    if PATH_POLL["attempts"] >= 6:
+        return
+    PATH_POLL["attempts"] += 1
+    known = (track.get("path") or {}).get("points", [])
+    send_robot_command("21011", {"startPos": len(known), "userId": "0", "mask": 0}, usid="pwa")
+
+
+def path_worker():
+    while True:
+        time.sleep(10)
+        try:
+            request_path()
+        except Exception as error:
+            log(f"   path request failed: {error!r}")
 
 
 def update_remote_position(data):
@@ -517,7 +589,7 @@ def pwa_snapshot():
             "version": STATE.get("version"),
         },
         "status": STATE.get("last_status") or {},
-        "track": (STATE.get("track") or {}).get("points", []),
+        "track": run_points(STATE.get("track") or {}),
         "consumables": STATE.get("material_status") or {},
         "updatedAt": STATE.get("last_status_at"),
         "mapUpdatedAt": STATE.get("map_updated_at"),
@@ -2243,6 +2315,11 @@ def fake_response(method, path, headers, body, c, local_ip=""):
                 STATE["last_status"] = status
                 STATE["last_status_at"] = int(time.time() * 1000)
                 save_state() if finished else save_state_soon()
+            elif it in (21011, "21011"):
+                store_path(evt.get("data"))
+                if params.get("usid", [""])[0] == "pwa":
+                    pwa_publish()
+                    return 200, "application/json", jbody(0)
             elif it in (21026, 21037, "21026", "21037"):
                 log(f"   remote response infoType={it} data={json.dumps(evt.get('data'), ensure_ascii=False)}")
                 if it in (21026, "21026"):
@@ -2864,6 +2941,7 @@ def main():
         log("TLS listener DISABLED (TLS_PORT=0)")
     threading.Thread(target=nextdns_watchdog, daemon=True).start()
     threading.Thread(target=schedule_worker, daemon=True).start()
+    threading.Thread(target=path_worker, daemon=True).start()
     threading.Thread(target=remote_control_watchdog, daemon=True).start()
     while True:
         time.sleep(3600)

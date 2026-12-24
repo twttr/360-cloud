@@ -541,9 +541,9 @@ class VacuumMap {
     const unchanged = previousTrack.length === this.track.length
       && previousLast?.[0] === currentLast?.[0] && previousLast?.[1] === currentLast?.[1];
     if (!unchanged && this.track.length > 1) {
-      const appended = previousTrack.length > 1 && this.track.length === previousTrack.length + 1
-        && previousLast?.[0] === this.track.at(-2)?.[0]
-        && previousLast?.[1] === this.track.at(-2)?.[1];
+      const appended = previousTrack.length > 1 && this.track.length > previousTrack.length
+        && previousLast?.[0] === this.track[previousTrack.length - 1]?.[0]
+        && previousLast?.[1] === this.track[previousTrack.length - 1]?.[1];
       this.startTrackAnimation(appended ? previousTrack.length - 1 : 0, animationDuration);
     } else if (!this.trackAnimation) {
       this.draw(this.status);
