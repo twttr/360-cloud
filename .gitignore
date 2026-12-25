@@ -9,17 +9,16 @@ fakecloud/*
 !fakecloud/Dockerfile
 !fakecloud/Dockerfile.dnsmasq
 !fakecloud/README.md
-!fakecloud/check_app_replies.py
-!fakecloud/check_cleaning_history.py
-!fakecloud/check_room_names.py
-!fakecloud/check_remote_control.py
-!fakecloud/check_report_reply.py
 !fakecloud/config.example.json
 !fakecloud/consume_s7_*.json
 !fakecloud/dnsmasq.conf
 !fakecloud/docker-compose.yml
 !fakecloud/errorInfo_*.json
-!fakecloud/fakecloud.py
+!fakecloud/fakecloud/
+!fakecloud/fakecloud/**
+!fakecloud/tests/
+!fakecloud/tests/**
+!fakecloud/pyproject.toml
 !fakecloud/ios_config_*.json
 !fakecloud/modelalias.json
 !fakecloud/pwa
@@ -27,11 +26,15 @@ fakecloud/*
 !fakecloud/provision.py
 !fakecloud/tailnet-dnat.sh
 !hacs.json
+!.github/
+!.github/**
 !custom_components
 custom_components/*
 !custom_components/s360_local
 !custom_components/s360_local/**
-custom_components/s360_local/__pycache__/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
 
 # Local state, credentials, certificates, and private keys stay untracked.
 fakecloud/data/

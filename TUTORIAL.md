@@ -337,7 +337,7 @@ S7-specific details, including:
 - Command IDs and status/map structures
 - Model, error, consumable, and iOS configuration resources
 
-Another model may require changes to `fakecloud.py` and its JSON resources.
+Another model may require changes to the server in `fakecloud/fakecloud/` and its JSON resources.
 First capture its stock registration, `list/get`, push login, and app responses,
 and compare them with the S7 implementation. Do not factory-reset a device or
 block its vendor access before you have a working registration path.

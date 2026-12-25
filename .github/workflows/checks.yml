@@ -1,0 +1,51 @@
+name: Checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  server:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: fakecloud
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install pycryptodome pytest ruff
+      - run: ruff check
+      - run: pytest
+
+  web-app:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: for script in fakecloud/pwa/*.js; do node --check "$script" || exit 1; done
+
+  image:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: fakecloud
+    steps:
+      - uses: actions/checkout@v4
+      - name: Create a throwaway certificate
+        run: openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 1 -subj /CN=test -keyout le.key -out le.crt
+      - run: docker build -t fakecloud .
+      - name: Start the image and ask it for the push address
+        run: |
+          docker run -d --name fakecloud -p 8080:80 -p 8443:443 -e HTTP_PORT=80 -e TLS_PORT=443 \
+            -e DATA_DIR=/data -e FAKE_IP=192.0.2.1 fakecloud
+          for url in http://localhost:8080 https://localhost:8443; do
+            curl -sk --retry 10 --retry-all-errors --retry-delay 1 "$url/list/get" | grep -q 192.0.2.1:443
+            curl -skf "$url/pwa/" | grep -qi "<html"
+          done
+      - if: failure()
+        run: docker logs fakecloud

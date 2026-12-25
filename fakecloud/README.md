@@ -22,6 +22,18 @@ robot/phone --DNS--> 360 cloud names = FAKE_IP (macvlan container)
 Tailscale -> NAS DNAT -> bridge network -> fakecloud/dnsmasq
 ```
 
+The server is the Python package `fakecloud/`, started with `python3 -m fakecloud`:
+
+| Modules | Purpose |
+|---|---|
+| `server`, `http_server`, `push_server` | Start-up, HTTP connections, push connections |
+| `cloud_api`, `app_channel` | What the robot and the official app call, and the messages to the app |
+| `pwa_api`, `live_updates` | The web app's API and its live status |
+| `robot`, `push_protocol`, `remote_control` | Commands to the robot, the packet format, manual driving |
+| `runs`, `map_store`, `saved_maps`, `room_naming` | Cleaning history, the current map, saved maps, room names |
+| `cleaning`, `room_editing`, `geometry`, `quiet_hours`, `scheduler`, `backup` | Building and checking what the web app asks for |
+| `settings`, `state`, `logs`, `validation` | Configuration, `state.json`, shared helpers |
+
 Push payloads use AES-128-CBC with `pushKey[:16]` as both key and IV. Robot and
 app sessions use different keys.
 
@@ -238,6 +250,16 @@ The home Wi-Fi password is requested without echoing it. Region defaults to `cn`
 ports default to `443`, `80`, and `443`, and `--region`, `--extra`, `--mode`, and
 port options expose the remaining model-specific values. Do not run this during
 normal operation or as an unattended reset command.
+
+## Tests
+
+```bash
+python3 -m pip install pycryptodome pytest ruff
+pytest
+ruff check
+```
+
+GitHub also builds the image and starts it for every pull request.
 
 ## Commands and state
 
