@@ -193,15 +193,10 @@
             <button id="remote-toggle" type="button" disabled>Start</button>
           </div>
           <div id="remote-pad" class="remote-pad" hidden>
-            <button class="remote-direction forward" type="button" data-remote="forward"
-                    aria-label="Move forward" aria-pressed="false" disabled>▲</button>
-            <button class="remote-direction left" type="button" data-remote="left"
-                    aria-label="Turn left" aria-pressed="false" disabled>◀</button>
-            <button id="remote-release" class="remote-release" type="button" disabled>Stop</button>
-            <button class="remote-direction right" type="button" data-remote="right"
-                    aria-label="Turn right" aria-pressed="false" disabled>▶</button>
+            <div id="remote-stick" class="remote-stick" role="application" tabindex="0"
+                 aria-label="Joystick. Drag it, or use the arrow keys, to drive the robot."><span id="remote-knob" class="remote-knob"></span></div>
           </div>
-          <p id="remote-note">Hold a direction to move. Release to stop. Arrow keys also work.</p>
+          <p id="remote-note">Drag the joystick to drive, down to reverse. Release to stop. Arrow keys also work.</p>
         </div>
         </details>
       </section>

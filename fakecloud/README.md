@@ -124,14 +124,16 @@ command `30000` (`21003` + `21023`). Recurring
 schedules support whole-home, room, zone, and spot cleaning through dedicated map
 pickers and 24-hour time controls; they run in `SCHEDULE_TIMEZONE`, persist across
 restarts, and report their last result in the PWA. Experimental manual remote control
-supports press-and-hold forward, left, and right movement using the robot's local UDP
+uses a joystick (or the arrow keys), including reverse, over the robot's local UDP
 `21020` protocol at 200 ms intervals, with release-to-stop, keyboard arrows, and a
-server-side watchdog. Command `21026` re-arms the local session every three seconds;
-it falls back to cloud-relayed `21037` commands when UDP replies are unavailable.
+server-side watchdog. Command `21026` opens the session once and is repeated only
+while the robot's UDP replies are missing. The S7 does not advertise
+`remoteControlWithNet`, so the cloud-relayed `21037` commands are not used.
 An optional dependency-free WebGL
 view renders the occupancy map as
 extruded floors and walls, with a live robot model, orbit/zoom controls, and a follow
-camera. Starting remote mode opens this 3D view automatically; the 2D editor remains
+camera. Starting remote mode opens this 3D view automatically with the camera behind
+the robot; the 2D editor remains
 available through the view toggle.
 Starting remote mode stops charging when necessary, and UDP position replies update
 the live map. Daily do-not-disturb hours use commands `21001`/`21002`, preserve
@@ -170,12 +172,15 @@ events, and commands require authentication. The API is under `/pwa/api/`:
 - `POST /consumables/reset` with `{"part":"mainBrush|sideBrush|filter"}`: reset
   one part's lifetime through command `21016`; the next robot report refreshes
   the displayed estimate
-- `POST /remote`: `start` issues command `21026`, stops charging if needed, opens
-  the returned local UDP endpoint, and returns a session ID;
-  `move` accepts `forward`, `left`, or `right` through UDP `21020`; `release` sends
-  zero speed; and `stop` exits remote mode with three UDP close packets. Movement
-  requires periodic requests and is stopped when the heartbeat is stale for 1.5
-  seconds. The NAS must be able to reach the robot's LAN address over UDP
+- `POST /remote`: `start` issues command `21026`, stops charging or pauses cleaning
+  if needed, waits up to five seconds for the robot's local UDP endpoint, and returns
+  a session ID; `move` takes a joystick position `x`, `y` (-1 to 1, right and up positive)
+  and sends it as speeds through UDP `21020`;
+  `release` sends zero speed; and `stop` exits remote mode with three UDP close
+  packets. `move` and `release` carry a growing integer `order`, and older requests
+  are ignored. Movement requires periodic requests: after 1 second without one the
+  robot stops but the session stays open; it closes after five idle minutes or ten
+  seconds without UDP replies. The NAS must be able to reach the robot's LAN address over UDP
 - `POST /clean-rooms` with `{"roomIds":[2,0,1]}`: clean valid rooms in the
   supplied order. Command `26100` starts cleaning; the robot retrieves the
   selected room configuration from `/clean/record/getAreaSetting`

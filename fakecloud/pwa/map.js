@@ -529,7 +529,7 @@ class VacuumMap {
     const charger = this.point(this.document.chargeHandlePos);
     this.drawMarker(charger, this.darkMode ? "#a2b0a7" : "#64736a");
     const robot = this.point(status.pos);
-    this.drawMarker(robot, this.darkMode ? "#79c895" : "#276749", Number(status.phi) / 1000 - Math.PI);
+    this.drawMarker(robot, this.darkMode ? "#79c895" : "#276749", Math.PI - Number(status.phi) / 1000);
   }
 
   updateStatus(status, track, animationDuration) {
