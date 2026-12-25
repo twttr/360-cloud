@@ -47,9 +47,6 @@ on new connections. Important settings include:
 - `debug_capture:false`: disable raw request, response and push captures
 - `path_reply_test:false`: diagnosis only; `true` answers the app's path requests
   (21011) in rotating formats to find the one that stops its 45 s timeout
-- `report_reply_test:false`: diagnosis only; `true` answers the robot's repeated
-  cleaning report upload in rotating formats; the last variant logged before the
-  uploads stop is the one the robot accepts
 
 Raw captures and verbose request headers can be enabled for diagnosis with
 `debug_capture:true`: `body_*` (requests), `response_*` (HTTP answers), `push_*`
