@@ -263,8 +263,13 @@ PWA_REMOTE_DIRECTIONS = {
     "left": (0.0, 1.5),
     "right": (0.0, -1.5),
 }
-REMOTE_CONTROL = {"session": None, "moving": False, "last_move": 0.0, "packet_id": 0,
-                  "udp": None}
+REMOTE_CONTROL = {"session": None, "udp": None, "ready": None, "packet_id": 0, "order": 0,
+                  "moving": False, "last_move": 0.0, "last_request": 0.0}
+REMOTE_START_TIMEOUT = 5.0    # robot must report its UDP endpoint
+REMOTE_MOVE_TIMEOUT = 1.0     # the PWA repeats a held direction every 0.45 s
+REMOTE_SILENT_REARM = 2.0
+REMOTE_SILENT_CLOSE = 10.0
+REMOTE_IDLE_CLOSE = 300.0
 REMOTE_CONTROL_LOCK = threading.Lock()
 PWA_STATIC = {
     "": ("index.html", "text/html; charset=utf-8"),
@@ -616,87 +621,83 @@ def pwa_publish():
                 pass
 
 
-def remote_udp_packet(control, data, receive=False):
-    command = data.get("data", {})
-    if data.get("infoType") == 21020 and command.get("ctrlCode") == 3013:
-        params = command["ctrlParams"]
-        payload = ('{"infoType":21020,"data":{"ctrlCode":3013,"ctrlParams":'
-                   '{"speedV":%f,"speedW":%f,"time":%d}},"packId":%d}'
-                   % (params["speedV"], params["speedW"], params["time"],
-                      data["packId"])).encode()
-    else:
-        payload = json.dumps(data, separators=(",", ":")).encode()
+def next_remote_packet_id():
+    with REMOTE_CONTROL_LOCK:
+        REMOTE_CONTROL["packet_id"] += 1
+        return REMOTE_CONTROL["packet_id"]
+
+
+def send_remote_speed(control, speed_v, speed_w):
+    control["socket"].sendto(
+        ('{"infoType":21020,"data":{"ctrlCode":3013,"ctrlParams":'
+         '{"speedV":%f,"speedW":%f}},"packId":%d}'
+         % (speed_v, speed_w, next_remote_packet_id())).encode(), control["endpoint"])
+
+
+def receive_remote_position(control):
+    """Take the newest reply, so that late ones do not pile up as position lag."""
     try:
-        with control["lock"]:
-            control["socket"].sendto(payload, control["endpoint"])
-            if not receive:
-                return True
-            response = json.loads(control["socket"].recvfrom(4096)[0].decode())
-    except TimeoutError:
-        control["missed_replies"] += 1
-        if control["missed_replies"] >= 10:
-            control["cloud_fallback"] = True
-        return None
-    except (OSError, ValueError, UnicodeDecodeError) as error:
-        log(f"   PWA remote UDP error: {error}")
-        return False
+        packet = control["socket"].recv(4096)
+        while True:
+            try:
+                packet = control["socket"].recv(4096, socket.MSG_DONTWAIT)
+            except (BlockingIOError, TimeoutError):
+                break
+        response = json.loads(packet.decode())
+    except (TimeoutError, ValueError):
+        return
     if not isinstance(response, dict):
-        return False
-    control["missed_replies"] = 0
-    control["cloud_fallback"] = False
-    if not control.get("reply_logged"):
+        return
+    control["last_reply"] = time.monotonic()
+    if not control["reply_logged"]:
         log(f"   PWA remote UDP reply: {json.dumps(response, ensure_ascii=False)}")
         control["reply_logged"] = True
     update_remote_position(response)
     pwa_publish()
-    return True
 
 
-def close_remote_udp(control):
-    if control:
-        with control["lock"]:
-            control["socket"].close()
+def leave_remote_mode(control):
+    """Without the 4000 packets the robot stays in remote mode and ignores other commands."""
+    try:
+        send_remote_speed(control, 0.0, 0.0)
+        for _ in range(3):
+            control["socket"].sendto(
+                b'{"infoType":21020,"data":{"ctrlCode":4000},"packId":%d}' % next_remote_packet_id(),
+                control["endpoint"])
+        return True
+    except OSError as error:
+        log(f"   PWA remote UDP close failed: {error}")
+        return False
+    finally:
+        control["socket"].close()
 
 
 def remote_control_worker(control, session):
+    """Own the socket: stream the wanted speed like the official app, then leave remote mode."""
     while not control["stop_event"].is_set():
         started = time.monotonic()
-        with REMOTE_CONTROL_LOCK:
-            current = REMOTE_CONTROL.get("session")
-            if (not current or not secrets.compare_digest(current, session)
-                    or REMOTE_CONTROL.get("udp") is not control):
-                break
-            REMOTE_CONTROL["packet_id"] += 1
-            packet_id = REMOTE_CONTROL["packet_id"]
-            speed_v, speed_w = control["speed_v"], control["speed_w"]
-        data = {"infoType": 21020,
-                "data": {"ctrlCode": 3013,
-                         "ctrlParams": {"speedV": speed_v, "speedW": speed_w,
-                                        "time": int(time.time() * 1000)}},
-                "packId": packet_id}
-        sent = remote_udp_packet(control, data, receive=True)
-        if sent is False:
-            close_remote_control(session)
+        try:
+            send_remote_speed(control, *control["speed"])
+            receive_remote_position(control)
+        except OSError as error:
+            log(f"   PWA remote UDP error: {error}")
+        now = time.monotonic()
+        silent = now - control["last_reply"]
+        if silent > REMOTE_SILENT_CLOSE:
+            log("   PWA remote UDP silent; closing the session")
+            close_remote_control(session, wait=False)
             break
-        if control["cloud_fallback"]:
-            cloud_data = dict(data["data"], packId=packet_id)
-            if not send_robot_command("21037", cloud_data, usid="pwa",
-                                      taskid=secrets.token_hex(8)):
-                close_remote_control(session)
-                break
-        if time.monotonic() - control["last_arm"] >= 3.0:
-            if not send_robot_command("21026", "", usid="pwa",
-                                      taskid=secrets.token_hex(8), raw=True):
-                close_remote_control(session)
-                break
-            control["last_arm"] = time.monotonic()
+        if silent > REMOTE_SILENT_REARM and now - control["last_arm"] > 3.0:
+            control["last_arm"] = now
+            log("   PWA remote UDP silent; arming remote mode again")
+            send_robot_command("21026", "", usid="pwa", taskid=secrets.token_hex(8), raw=True)
         control["stop_event"].wait(max(0.0, 0.2 - (time.monotonic() - started)))
+    control["closed"] = leave_remote_mode(control)
 
 
 def configure_remote_endpoint(data):
     if not isinstance(data, dict) or str(data.get("protocol", "")).lower() != "udp":
         return False
-    sock = None
     try:
         address = ipaddress.ip_address(data.get("ip", ""))
         port = data.get("port")
@@ -706,78 +707,73 @@ def configure_remote_endpoint(data):
                              socket.SOCK_DGRAM)
         sock.settimeout(0.2)
     except (ValueError, OSError) as error:
-        if sock:
-            sock.close()
         log(f"   PWA remote endpoint rejected: {error}")
         return False
-    control = {"socket": sock, "lock": threading.Lock(),
-               "endpoint": (str(address), port), "missed_replies": 0,
-               "cloud_fallback": False, "speed_v": 0.0, "speed_w": 0.0,
-               "last_arm": time.monotonic(), "stop_event": threading.Event()}
+    now = time.monotonic()
+    control = {"socket": sock, "endpoint": (str(address), port), "speed": (0.0, 0.0),
+               "last_reply": now, "last_arm": now, "reply_logged": False, "closed": False,
+               "stop_event": threading.Event()}
     with REMOTE_CONTROL_LOCK:
-        session = REMOTE_CONTROL.get("session")
-        if not session:
-            close_remote_udp(control)
-            return False
-        previous = REMOTE_CONTROL.get("udp")
-        if previous and previous["endpoint"] == control["endpoint"]:
-            previous["last_arm"] = time.monotonic()
-            close_remote_udp(control)
-            return True
-        REMOTE_CONTROL["udp"] = control
-    if previous:
-        previous["stop_event"].set()
-    close_remote_udp(previous)
+        session = REMOTE_CONTROL["session"]
+        current = REMOTE_CONTROL["udp"]
+        if session and current:
+            current["endpoint"] = control["endpoint"]
+        elif session:
+            control["thread"] = threading.Thread(target=remote_control_worker,
+                                                 args=(control, session), daemon=True)
+            REMOTE_CONTROL["udp"] = control
+            control["thread"].start()
+            REMOTE_CONTROL["ready"].set()
+    if not session:
+        log("   PWA remote endpoint arrived after the session ended; leaving remote mode")
+        leave_remote_mode(control)
+        return False
+    if current:
+        sock.close()
+        return True
     log(f"   PWA remote UDP endpoint {address}:{port}")
-    threading.Thread(target=remote_control_worker, args=(control, session),
-                     daemon=True).start()
     return True
 
 
-def close_remote_control(expected_session=None):
+def close_remote_control(expected_session=None, wait=True):
     with REMOTE_CONTROL_LOCK:
-        session = REMOTE_CONTROL.get("session")
+        session = REMOTE_CONTROL["session"]
         if expected_session is not None:
             if not session or not secrets.compare_digest(session, expected_session):
                 return False
         if not session:
             return True
-        control = REMOTE_CONTROL.get("udp")
-        REMOTE_CONTROL.update({"session": None, "moving": False, "last_move": 0.0,
-                               "udp": None})
+        control = REMOTE_CONTROL["udp"]
+        REMOTE_CONTROL.update({"session": None, "moving": False, "udp": None})
         remote_position = STATE.pop("remote_position", None)
         if remote_position:
             status = dict(STATE.get("last_status") or {})
             status.update(remote_position)
             STATE["last_status"] = status
-        packet_id = REMOTE_CONTROL["packet_id"]
-        REMOTE_CONTROL["packet_id"] += 3
-    sent = True
-    if control:
-        control["stop_event"].set()
-        if control["cloud_fallback"]:
-            data = {"ctrlCode": 4000, "time": int(time.time() * 1000),
-                    "packId": packet_id}
-            sent = send_robot_command("21037", data, usid="pwa",
-                                      taskid=secrets.token_hex(8))
-        try:
-            for offset in range(3):
-                data = {"infoType": 21020, "data": {"ctrlCode": 4000},
-                        "packId": packet_id + offset}
-                sent = remote_udp_packet(control, data) and sent
-        finally:
-            close_remote_udp(control)
-    return sent
+    if not control:
+        return True
+    control["speed"] = (0.0, 0.0)
+    control["stop_event"].set()
+    if not wait:
+        return True
+    control["thread"].join(2.0)
+    return control["closed"]
 
 
 def remote_control_watchdog():
     while True:
+        now = time.monotonic()
         with REMOTE_CONTROL_LOCK:
-            session = REMOTE_CONTROL.get("session")
-            stale = (session and REMOTE_CONTROL["moving"]
-                     and time.monotonic() - REMOTE_CONTROL["last_move"] > 1.5)
-        if stale:
-            log("   PWA remote control heartbeat expired; stopping movement")
+            session = REMOTE_CONTROL["session"]
+            control = REMOTE_CONTROL["udp"]
+            if (session and control and REMOTE_CONTROL["moving"]
+                    and now - REMOTE_CONTROL["last_move"] > REMOTE_MOVE_TIMEOUT):
+                log("   PWA remote control heartbeat expired; stopping movement")
+                REMOTE_CONTROL["moving"] = False
+                control["speed"] = (0.0, 0.0)
+            idle = session and now - REMOTE_CONTROL["last_request"] > REMOTE_IDLE_CLOSE
+        if idle:
+            log("   PWA remote control idle; closing the session")
             close_remote_control(session)
         time.sleep(0.2)
 
@@ -1871,9 +1867,10 @@ def pwa_handle_http(conn, method, path, headers, body, peer):
                 close_remote_control()
                 STATE.pop("remote_position", None)
                 session = secrets.token_hex(16)
+                ready = threading.Event()
                 with REMOTE_CONTROL_LOCK:
-                    REMOTE_CONTROL.update({"session": session, "moving": False, "last_move": 0.0,
-                                           "udp": None})
+                    REMOTE_CONTROL.update({"session": session, "udp": None, "ready": ready, "order": 0,
+                                           "moving": False, "last_request": time.monotonic()})
                 if not send_robot_command("21026", "", usid="pwa", taskid=secrets.token_hex(8), raw=True):
                     close_remote_control(session)
                     return json_response(503, {"error": "Remote control could not be started"})
@@ -1883,35 +1880,41 @@ def pwa_handle_http(conn, method, path, headers, body, peer):
                                               taskid=secrets.token_hex(8)):
                         close_remote_control(session)
                         return json_response(503, {"error": "Charging could not be stopped"})
+                elif status.get("state") == 1:
+                    if not send_robot_command(*PWA_COMMANDS["pause"], usid="pwa",
+                                              taskid=secrets.token_hex(8)):
+                        close_remote_control(session)
+                        return json_response(503, {"error": "Cleaning could not be paused"})
+                if not ready.wait(REMOTE_START_TIMEOUT):
+                    close_remote_control(session)
+                    return json_response(503, {"error": "The robot did not open remote control; try again"})
                 return json_response(202, {"accepted": True, "active": True, "session": session})
             session = request.get("session")
             if not isinstance(session, str):
                 return json_response(400, {"error": "Remote-control session is required"})
-            with REMOTE_CONTROL_LOCK:
-                current = REMOTE_CONTROL.get("session")
-                if not current or not secrets.compare_digest(current, session):
-                    return json_response(409, {"error": "Remote-control session has expired"})
-                control = REMOTE_CONTROL.get("udp")
-                if action == "move":
-                    direction = request.get("direction")
-                    if direction not in PWA_REMOTE_DIRECTIONS:
-                        return json_response(400, {"error": "Unknown remote-control direction"})
-                    speed_v, speed_w = PWA_REMOTE_DIRECTIONS[direction]
-                    REMOTE_CONTROL["moving"] = True
-                    REMOTE_CONTROL["last_move"] = time.monotonic()
-                else:
-                    speed_v, speed_w = 0.0, 0.0
-                    REMOTE_CONTROL["moving"] = False
-                if control:
-                    control["speed_v"], control["speed_w"] = speed_v, speed_w
             if action == "stop":
                 if not close_remote_control(session):
                     return json_response(503, {"error": "Remote control could not be stopped"})
                 return json_response(200, {"active": False})
-            if not control:
-                return json_response(503, {"error": "Local remote-control channel is connecting; try again"})
-            return json_response(202, {"accepted": True, "active": True,
-                                       "transport": "cloud" if control["cloud_fallback"] else "udp"})
+            direction = request.get("direction")
+            if action == "move" and direction not in PWA_REMOTE_DIRECTIONS:
+                return json_response(400, {"error": "Unknown remote-control direction"})
+            order = request.get("order")
+            if not isinstance(order, int) or isinstance(order, bool):
+                return json_response(400, {"error": "Remote-control request order is required"})
+            with REMOTE_CONTROL_LOCK:
+                current = REMOTE_CONTROL["session"]
+                control = REMOTE_CONTROL["udp"]
+                if not current or not control or not secrets.compare_digest(current, session):
+                    return json_response(409, {"error": "Remote-control session has expired"})
+                # requests travel on parallel connections: a late "move" must not undo a "release"
+                if order > REMOTE_CONTROL["order"]:
+                    now = time.monotonic()
+                    REMOTE_CONTROL.update({"order": order, "moving": action == "move",
+                                           "last_move": now, "last_request": now})
+                    control["speed"] = (PWA_REMOTE_DIRECTIONS[direction] if action == "move"
+                                        else (0.0, 0.0))
+            return json_response(202, {"accepted": True, "active": True})
         if clean_path == "/pwa/api/clean-rooms" and method == "POST":
             try:
                 request = json.loads(body or b"{}")
@@ -2376,7 +2379,8 @@ def fake_response(method, path, headers, body, c, local_ip=""):
             elif it in (21026, 21037, "21026", "21037"):
                 log(f"   remote response infoType={it} data={json.dumps(evt.get('data'), ensure_ascii=False)}")
                 if it in (21026, "21026"):
-                    configure_remote_endpoint(evt.get("data"))
+                    if params.get("usid", [""])[0] == "pwa":
+                        configure_remote_endpoint(evt.get("data"))
                 else:
                     update_remote_position(evt.get("data"))
             elif it in (21002, "21002"):

@@ -120,6 +120,7 @@ let commandPending = false;
 let quietSaving = false;
 let resetPending = null;
 let remoteSession;
+let remoteOrder = 0;
 let remoteDirection;
 let remoteMoveTimer;
 let remotePending = false;
@@ -1349,6 +1350,7 @@ function updateRemoteControls() {
   toggle.classList.toggle("active", active);
   toggle.setAttribute("aria-pressed", String(active));
   document.querySelector("#remote-pad").hidden = !active;
+  document.body.classList.toggle("driving", active && map3DEnabled);
   document.querySelector("#remote-status").textContent = remotePending
     ? active ? "Stopping remote mode…" : "Starting remote mode…"
     : active ? "Remote mode active" : "Remote mode is off";
@@ -1363,6 +1365,7 @@ function resetRemoteControl() {
   clearRemoteMovement();
   remoteSession = undefined;
   remotePending = false;
+  if (vacuumMap3D) vacuumMap3D.chase = false;
   updateRemoteControls();
 }
 
@@ -1381,7 +1384,7 @@ async function sendRemoteMove() {
   const session = remoteSession;
   const direction = remoteDirection;
   try {
-    await api("api/remote", { method: "POST", body: JSON.stringify({ action: "move", session, direction }) });
+    await api("api/remote", { method: "POST", body: JSON.stringify({ action: "move", session, direction, order: ++remoteOrder }) });
   } catch (error) {
     if (session === remoteSession && direction === remoteDirection) remoteMovementError(error);
   }
@@ -1402,7 +1405,7 @@ function endRemoteDirection(direction) {
   clearRemoteMovement();
   updateRemoteControls();
   if (!session) return;
-  api("api/remote", { method: "POST", body: JSON.stringify({ action: "release", session }) })
+  api("api/remote", { method: "POST", body: JSON.stringify({ action: "release", session, order: ++remoteOrder }) })
     .catch(remoteMovementError);
 }
 
@@ -1429,8 +1432,12 @@ async function toggleRemoteControl() {
   try {
     const response = await api("api/remote", { method: "POST", body: JSON.stringify({ action: "start" }) });
     remoteSession = response.session;
+    remoteOrder = 0;
     setMap3D(true);
-    if (map3DEnabled && vacuumMap3D) vacuumMap3D.setFollow(true);
+    if (map3DEnabled && vacuumMap3D) {
+      vacuumMap3D.chase = true;
+      vacuumMap3D.setFollow(true);
+    }
     showToast("Remote control active");
   } catch (error) {
     if (error.status === 401) showLogin("Your session has expired. Enter the access token again.");

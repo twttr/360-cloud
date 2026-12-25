@@ -6,6 +6,7 @@ class VacuumMap3D {
     if (!this.gl) throw new Error("WebGL is not available in this browser");
     this.darkMode = false;
     this.follow = false;
+    this.chase = false;
     this.yaw = 0.72;
     this.pitch = 0.86;
     this.status = {};
@@ -432,6 +433,7 @@ class VacuumMap3D {
       this.pose.position = this.pose.position.map((value, index) => value + (this.targetPose.position[index] - value) * smoothing);
       const difference = Math.atan2(Math.sin(this.targetPose.angle - this.pose.angle), Math.cos(this.targetPose.angle - this.pose.angle));
       this.pose.angle += difference * smoothing;
+      if (this.follow && this.chase) this.yaw = Math.atan2(-Math.cos(this.pose.angle), Math.sin(this.pose.angle));
     }
     const target = this.follow && this.pose ? this.pose.position : [0, 0, 0];
     const horizontal = Math.cos(this.pitch) * this.distance;

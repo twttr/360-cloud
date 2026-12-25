@@ -2575,3 +2575,44 @@ main {
     gap: 5px;
   }
 }
+
+/* On one-column screens the pad and the map do not fit together, so driving takes over the screen. */
+@media (max-width: 959px) {
+  body.driving {
+    overflow: hidden;
+  }
+
+  body.driving #map-3d-view {
+    position: fixed;
+    inset: 0;
+    z-index: 30;
+    height: auto;
+  }
+
+  body.driving .map-3d-toolbar {
+    top: calc(12px + env(safe-area-inset-top));
+  }
+
+  body.driving .map-3d-help,
+  body.driving #remote-note {
+    display: none;
+  }
+
+  body.driving .remote-card {
+    position: fixed;
+    right: 12px;
+    bottom: calc(12px + env(safe-area-inset-bottom));
+    left: 12px;
+    z-index: 31;
+    border: 1px solid var(--line);
+    border-radius: 18px;
+  }
+
+  body.driving .remote-pad {
+    margin: 12px 0 0;
+  }
+
+  body.driving .toast {
+    z-index: 32;
+  }
+}
