@@ -14,7 +14,7 @@ os.environ.update(DATA_DIR=tempfile.mkdtemp(), ROBOT_SN="TESTROBOT",
 import fakecloud
 
 
-def upload(filename='; filename="report.txt"', name="datafile"):
+def upload(filename='; filename="SN_7_100_200_35_0.txt"', name="datafile"):
     body = ('--B\r\nContent-Disposition: form-data; name="taskid"\r\n\r\n42\r\n'
             f'--B\r\nContent-Disposition: form-data; name="{name}"{filename}\r\n\r\n'
             '{"infoType":20004}\r\n--B--\r\n').encode()
@@ -40,30 +40,26 @@ def upload(filename='; filename="report.txt"', name="datafile"):
     return b"Connection: keep-alive" in head, reply, output.getvalue()
 
 
-CURRENT = b'{"errno": 0, "errmsg": "Succeeded", "data": {"taskid": "42"}}'
-COMPACT = b'{"errno":0,"errmsg":"Succeeded","data":{"taskid":"42"}}'
+CURRENT = {"taskid": "42"}
+CLEAN_ID = "SN-100"
 
 keep_alive, reply, output = upload()
-assert (keep_alive, reply) == (False, CURRENT) and "report reply test" not in output
+assert (keep_alive, json.loads(reply)["data"]) == (False, CURRENT)
+assert "report reply test" not in output
 
 fakecloud.CONFIG_FILE = os.path.join(os.environ["DATA_DIR"], "config.json")
 fakecloud.atomic_json(fakecloud.CONFIG_FILE, {"report_reply_test": True})
 os.utime(fakecloud.CONFIG_FILE, (1, 1))
 previous = None
-for variant, expected in (
-        ("unchanged", (False, CURRENT)),
-        ("empty-data", (False, json.dumps({**json.loads(CURRENT), "data": {}}).encode())),
-        ("compact-json", (False, COMPACT)),
-        ("keep-alive", (True, CURRENT)),
-        ("all", (True, b'{"errno":0,"errmsg":"Succeeded","data":{}}')),
-        ("unchanged", (False, CURRENT))):
+for variant in ("cleanId", "cleanID", "clean_id", "recordId", "id", "plain-text", "cleanId"):
     keep_alive, reply, output = upload()
-    assert (keep_alive, reply) == expected, variant
-    assert f"report.txt variant={variant} sent" in output
+    expected = CLEAN_ID if variant == "plain-text" else {**CURRENT, variant: CLEAN_ID}
+    assert json.loads(reply) == {"errno": 0, "errmsg": "Succeeded", "data": expected}, variant
+    assert f"variant={variant} sent" in output and not keep_alive
     assert (f"repeated after variant={previous}" in output) == (previous is not None)
     previous = variant
 
-assert "repeated" not in upload('; filename="next.txt"')[2]
-keep_alive, reply, output = upload("", name="other")
-assert (keep_alive, reply) == (False, CURRENT) and "report reply test" not in output
+assert "repeated" not in upload('; filename="SN_8_300_400_0_0.txt"')[2]
+for other in (upload("", name="other"), upload('; filename="next.txt"')):
+    assert json.loads(other[1])["data"] == CURRENT and "report reply test" not in other[2]
 print("OK")

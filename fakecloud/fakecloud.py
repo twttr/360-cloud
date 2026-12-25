@@ -145,7 +145,7 @@ PATH_REPLY_VARIANTS = itertools.cycle(
     ("unchanged", "string-type", "robot-header", "extend", "delayed", "empty-http-data", "all"))
 PATH_REPLY_TESTS = {}
 REPORT_REPLY_VARIANTS = itertools.cycle(
-    ("unchanged", "empty-data", "compact-json", "keep-alive", "all"))
+    ("cleanId", "cleanID", "clean_id", "recordId", "id", "plain-text"))
 REPORT_REPLY_TEST = {"report": None, "variant": None}
 HELD_REPLIES = []
 HELD_REPLY_SECONDS = 30
@@ -2235,7 +2235,7 @@ def next_report_reply_variant(body):
     """The robot uploads its cleaning report again and again although every upload is
     answered. Each upload gets the next variant, so the last one logged before the
     uploads stop is the reply the robot accepts."""
-    match = re.search(rb'name="datafile"; filename="([^"\r\n]+)"', body)
+    match = re.search(rb'name="datafile"; filename="([^"_\r\n]+_\d+_\d+_[^"\r\n]+)"', body)
     if not match:
         return None
     report = match.group(1).decode("latin1")
@@ -2248,11 +2248,15 @@ def next_report_reply_variant(body):
 
 
 def report_reply(variant, resp):
+    """The robot names a report <sn>_<number>_<start>_<end>_... and a run <sn>-<start>."""
     reply = json.loads(resp)
-    if variant in ("empty-data", "all"):
-        reply["data"] = {}
-    separators = (",", ":") if variant in ("compact-json", "all") else None
-    return json.dumps(reply, ensure_ascii=False, separators=separators).encode()
+    sn, _, start = REPORT_REPLY_TEST["report"].split("_")[:3]
+    clean_id = f"{sn}-{start}"
+    if variant == "plain-text":
+        reply["data"] = clean_id
+    else:
+        reply["data"][variant] = clean_id
+    return json.dumps(reply, ensure_ascii=False).encode()
 
 
 def drop_expired_replies():
@@ -2734,8 +2738,7 @@ def http_loop(conn, peer, first_chunk):
                        if is_upload and c.get("report_reply_test") else None)
             if variant:
                 resp = report_reply(variant, resp)
-            close_after = ((is_upload and variant not in ("keep-alive", "all"))
-                           or c.get("close_after_response"))
+            close_after = is_upload or c.get("close_after_response")
             conn_hdr = b"close" if close_after else b"keep-alive"
             out = (b"HTTP/1.1 %d OK\r\nContent-Type: %s\r\nContent-Length: %d\r\n"
                    b"Connection: %s\r\n\r\n") % (status, ctype.encode(), len(resp), conn_hdr) + resp
