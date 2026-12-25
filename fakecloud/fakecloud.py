@@ -14,10 +14,12 @@ connection is detected by its first bytes: TLS, HTTP, or push (0x0005).
 """
 
 import base64
+import collections
 import copy
 import datetime
 import hashlib
 import ipaddress
+import itertools
 import json
 import math
 import os
@@ -75,6 +77,7 @@ _CFG = {"mtime": 0, "cfg": {}}
 DEFAULT_CFG = {
     "list_get_answer": None,      # None -> f"{FAKE_IP}:{TLS_PORT}"
     "debug_capture": False,
+    "path_reply_test": False,
 }
 
 def cfg():
@@ -92,6 +95,20 @@ def cfg():
     out = dict(DEFAULT_CFG)
     out.update(_CFG["cfg"])
     return out
+
+
+def capture(kind, data):
+    """Save one message to LOGDIR while debug_capture is on; never break the reply over it."""
+    if not cfg().get("debug_capture"):
+        return
+    path = os.path.join(LOGDIR, f"{kind}_{datetime.datetime.now():%Y%m%d_%H%M%S_%f}.bin")
+    try:
+        with open(path, "wb") as f:
+            f.write(data)
+    except OSError as e:
+        log(f"   capture failed: {e}")
+        return
+    log(f"   {kind}[{len(data)}] -> {path}")
 
 
 # ------------------------------------------------------------- AES (pushKey[:16] is key and IV)
@@ -121,6 +138,13 @@ STATE = {"sid": None, "pushkey": None, "app_pushkey": None,
          "last_status": None, "last_map_meta": None, "map_requested_at": 0}
 APP_PUSH_CLIENTS = []          # sockets of app push connections (product 60009)
 APP_PUSH_LOCK = threading.Lock()
+COMPOSITE_REQUESTS = {}
+AUTO_UPDATE_REQUESTS = collections.deque(maxlen=32)
+PATH_REPLY_VARIANTS = itertools.cycle(
+    ("unchanged", "string-type", "robot-header", "extend", "delayed", "empty-http-data", "all"))
+PATH_REPLY_TESTS = {}
+HELD_REPLIES = []
+HELD_REPLY_SECONDS = 30
 ROBOT_PUSH = {"conn": None, "lock": threading.Lock(), "seq": {"seq": 0x5A61111111111111}}
 SCHEDULE_LOCK = threading.Lock()
 SAVED_MAPS_LOCK = threading.Lock()
@@ -258,43 +282,71 @@ PWA_STATIC = {
 }
 
 
-def update_cleaning_history(status):
-    previous = STATE.get("last_status") or {}
-    duration = previous.get("cleanTime")
-    if not previous.get("cleanId") or not isinstance(duration, (int, float)) or duration <= 0:
+def is_docked(status):
+    return (status or {}).get("mode") in ("charge", "charging")
+
+
+def save_run(run, ended_at):
+    duration = run.get("cleanTime")
+    if not run.get("cleanId") or not isinstance(duration, (int, float)) or duration <= 0:
         return
-    current_time = status.get("cleanTime")
-    finished = status.get("cleanId") != previous.get("cleanId")
-    if isinstance(current_time, (int, float)) and current_time < duration:
-        finished = True
-    if not finished:
+    if not run.get("cleanArea") and duration < 60:
         return
-    ended_at = (status.get("timeStamp", 0) * 1000
-                if isinstance(status.get("timeStamp"), (int, float))
-                else int(time.time() * 1000))
     track = STATE.get("track") or {}
     started_at = track.get("startedAt") or int(ended_at - duration * 1000)
-    record_id = f"{previous['cleanId']}:{started_at}"
-    history = STATE.setdefault("history", [])
-    if any(record.get("id") == record_id for record in history):
+    record_id = f"{run['cleanId']}:{started_at}"
+    existing = find_history_record(record_id)
+    if existing and existing.get("cleanTime") == duration:
         return
     try:
         with open(MAP_FILE) as f:
             map_document = json.load(f)
     except (FileNotFoundError, ValueError):
         map_document = None
-    history.append({
+    record = {
         "id": record_id,
         "startedAt": started_at,
         "endedAt": ended_at,
-        "cleanArea": previous.get("cleanArea", 0),
+        "cleanArea": run.get("cleanArea", 0),
         "cleanTime": duration,
-        "mode": previous.get("lastSubMode") or previous.get("subMode"),
-        "track": track.get("points", []),
+        "mode": run.get("lastSubMode") or run.get("subMode"),
+        "track": run_points(track),
         "map": map_document,
-    })
-    del history[:-100]
+    }
+    if existing:
+        existing.update(record)
+    else:
+        history = STATE.setdefault("history", [])
+        history.append(record)
+        del history[:-100]
     STATE["history_updated_at"] = int(time.time() * 1000)
+
+
+def status_time(status):
+    if isinstance(status.get("timeStamp"), (int, float)):
+        return int(status["timeStamp"] * 1000)
+    return int(time.time() * 1000)
+
+
+def save_replaced_run(status):
+    """Saves a run that never reached the dock once the next one starts."""
+    previous = STATE.get("last_status") or {}
+    duration, current_time = previous.get("cleanTime"), status.get("cleanTime")
+    restarted = (isinstance(current_time, (int, float)) and isinstance(duration, (int, float))
+                 and current_time < duration)
+    if restarted or status.get("cleanId") != previous.get("cleanId"):
+        save_run(previous, status_time(status))
+
+
+def save_docked_run(status):
+    track = STATE.get("track") or {}
+    if (not is_docked(status) or track.get("cleanId") != status.get("cleanId")
+            or not isinstance(status.get("cleanTime"), (int, float))):
+        return
+    ended_at = status_time(status)
+    if is_docked(STATE.get("last_status")):
+        ended_at = int(track["startedAt"] + status["cleanTime"] * 1000)
+    save_run(status, ended_at)
 
 
 def find_history_record(record_id):
@@ -430,12 +482,84 @@ def update_track(status):
             started_at = int(status["timeStamp"] * 1000)
         if isinstance(clean_time, (int, float)):
             started_at -= int(clean_time * 1000)
-        track = {"cleanId": clean_id, "points": [], "startedAt": started_at}
+        track = {"cleanId": clean_id, "points": [], "startedAt": started_at,
+                 "previousPathId": (track.get("path") or {}).get("id")}
+    if not is_docked(status):
+        track.pop("pathComplete", None)
     points = track.setdefault("points", [])
     if not points or points[-1] != point:
         points.append(point)
         del points[:-10000]
     STATE["track"] = track
+
+
+MAX_PATH_POINTS = 10000
+PATH_POLL = {"run_state": None, "attempts": 0}
+
+
+def run_points(track):
+    """The robot's own path, or the reported positions while that is missing."""
+    positions = track.get("points", [])
+    path = (track.get("path") or {}).get("points", [])
+    return path if len(path) > len(positions) else positions
+
+
+def is_position(point):
+    return (isinstance(point, list) and len(point) == 2
+            and all(isinstance(value, (int, float)) and not isinstance(value, bool)
+                    and math.isfinite(value) for value in point))
+
+
+def store_path(data):
+    track = STATE.get("track")
+    if not track or track.get("pathComplete") or not isinstance(data, dict):
+        return
+    path_id, start, total = (data.get(key) for key in ("pathID", "startPos", "totalPoints"))
+    received = data.get("posArray") or []
+    if (any(not isinstance(value, int) or isinstance(value, bool) or value < 0
+            for value in (path_id, start, total))
+            or path_id == track.get("previousPathId")
+            or not isinstance(received, list) or not all(map(is_position, received))):
+        return
+    path = track.get("path") or {}
+    known = path.get("points", [])
+    if path.get("id") != path_id or total < len(known):
+        known = []
+    if start <= len(known) < start + len(received):
+        known = (known[:start] + received)[:MAX_PATH_POINTS]
+    track["path"] = {"id": path_id, "points": known}
+    if is_docked(STATE.get("last_status")) and len(known) >= min(total, MAX_PATH_POINTS):
+        track["pathComplete"] = True
+        record = find_history_record(f"{track['cleanId']}:{track['startedAt']}")
+        if record:
+            record["track"] = run_points(track)
+            STATE["history_updated_at"] = int(time.time() * 1000)
+        save_state()
+
+
+def request_path():
+    """Asks for the points still missing; gives up when an idle robot does not answer."""
+    track, status = STATE.get("track") or {}, STATE.get("last_status") or {}
+    if (not ROBOT_PUSH.get("conn") or not track or track.get("pathComplete")
+            or not status.get("cleanTime") or status.get("cleanId") != track.get("cleanId")):
+        return
+    run_state = (track["startedAt"], status["cleanTime"], is_docked(status))
+    if PATH_POLL["run_state"] != run_state:
+        PATH_POLL.update(run_state=run_state, attempts=0)
+    if PATH_POLL["attempts"] >= 6:
+        return
+    PATH_POLL["attempts"] += 1
+    known = (track.get("path") or {}).get("points", [])
+    send_robot_command("21011", {"startPos": len(known), "userId": "0", "mask": 0}, usid="pwa")
+
+
+def path_worker():
+    while True:
+        time.sleep(10)
+        try:
+            request_path()
+        except Exception as error:
+            log(f"   path request failed: {error!r}")
 
 
 def update_remote_position(data):
@@ -465,7 +589,7 @@ def pwa_snapshot():
             "version": STATE.get("version"),
         },
         "status": STATE.get("last_status") or {},
-        "track": (STATE.get("track") or {}).get("points", []),
+        "track": run_points(STATE.get("track") or {}),
         "consumables": STATE.get("material_status") or {},
         "updatedAt": STATE.get("last_status_at"),
         "mapUpdatedAt": STATE.get("map_updated_at"),
@@ -658,6 +782,57 @@ def remote_control_watchdog():
         time.sleep(0.2)
 
 
+def map_rooms(document):
+    smart_area = document.get("smartArea") if isinstance(document, dict) else None
+    rooms = smart_area.get("value") if isinstance(smart_area, dict) else None
+    return [room for room in rooms if isinstance(room, dict)] if isinstance(rooms, list) else []
+
+
+def robot_room_names(document):
+    return {str(room.get("id")): room.get("name") for room in map_rooms(document)}
+
+
+def room_shapes(document):
+    return {str(room.get("id")): len(room.get("vertexs") or []) for room in map_rooms(document)}
+
+
+def custom_room_names(names, document):
+    robot_names = robot_room_names(document)
+    return {room_id: name for room_id, name in names.items() if name != robot_names.get(room_id)}
+
+
+def carry_room_names(previous, document):
+    """The robot gives a rotated or re-saved map a new id; names must follow the rooms."""
+    saved = STATE.setdefault("room_names", {})
+    map_id, previous_id = str(document.get("mapId")), str(previous.get("mapId"))
+    if (map_id == previous_id or not room_shapes(document)
+            or room_shapes(document) != room_shapes(previous)
+            or custom_room_names(saved.get(map_id, {}), document)):
+        return False
+    names = custom_room_names(saved.get(previous_id, {}), document)
+    if not names:
+        return False
+    saved[map_id] = names
+    log(f"   room names carried from map {previous_id} to {map_id}")
+    return True
+
+
+def restore_lost_room_names():
+    """Once: names set before carry_room_names existed stayed behind on an older map id."""
+    document = load_json(MAP_FILE)
+    if STATE.get("room_names_restored") or not isinstance(document, dict):
+        return
+    for entry in reversed(saved_map_entries()):
+        try:
+            previous = load_json(saved_map_path(entry["id"]))
+        except ValueError:
+            continue
+        if isinstance(previous, dict) and carry_room_names(previous, document):
+            break
+    STATE["room_names_restored"] = True
+    save_state()
+
+
 def remember_room_names(map_id, area_setting):
     if not isinstance(map_id, int) or isinstance(map_id, bool) or map_id < 0:
         return
@@ -667,6 +842,9 @@ def remember_room_names(map_id, area_setting):
     names = {str(room["id"]): room["name"] for room in rooms
              if isinstance(room, dict) and isinstance(room.get("id"), int)
              and isinstance(room.get("name"), str)}
+    document = load_json(MAP_FILE, {})
+    if document.get("mapId") == map_id:
+        names = custom_room_names(names, document)
     STATE.setdefault("room_names", {})[str(map_id)] = names
     save_state()
 
@@ -688,18 +866,16 @@ def persistent_room_names(map_id):
 def load_map_document():
     with open(MAP_FILE) as f:
         document = json.load(f)
+    robot_names = robot_room_names(document)
     pending = STATE.get("room_cleaning") or {}
     clean_id = document.get("cleanId") or document.get("cleanId2")
     if (pending.get("cleanId") == str(clean_id)
             and isinstance(pending.get("areaSetting"), dict)):
         document["smartArea"] = pending["areaSetting"]
     names = persistent_room_names(document.get("mapId"))
-    smart_area = document.get("smartArea")
-    rooms = smart_area.get("value") if isinstance(smart_area, dict) else None
-    if names and isinstance(rooms, list):
-        for room in rooms:
-            if isinstance(room, dict) and str(room.get("id")) in names:
-                room["name"] = names[str(room["id"])]
+    for room in map_rooms(document):
+        room_id = str(room.get("id"))
+        room["name"] = names.get(room_id) or robot_names.get(room_id) or room.get("name")
     return document
 
 
@@ -1895,6 +2071,7 @@ def store_map(document):
     previous = load_json(MAP_FILE)
     if previous and map_identity(previous) != map_identity(document):
         archive_current_map()
+        carry_room_names(previous, document)
     atomic_json(MAP_FILE, document)
     STATE["map_updated_at"] = int(time.time() * 1000)
     save_state()
@@ -1943,16 +2120,137 @@ def send_robot_command(info_type, data, usid="app", taskid=None, raw=False):
         return False
 
 
-def forward_to_apps(info_type, data_str, event=4, taskid=None, create_time=None):
+def remember_composite_request(taskid, data):
+    try:
+        requested = [str(command["infoType"]) for command in json.loads(data)["cmds"]]
+    except (ValueError, KeyError, TypeError):
+        return
+    while len(COMPOSITE_REQUESTS) >= 32:
+        COMPOSITE_REQUESTS.pop(next(iter(COMPOSITE_REQUESTS)), None)
+    COMPOSITE_REQUESTS[taskid] = requested
+    log(f"   composite 30000 taskid={taskid} requests={','.join(requested)}")
+
+
+COMPOSITE_REPLY_TYPES = {"21014": "20002"}
+
+
+def stored_composite_answers():
+    document = load_json(MAP_FILE)
+    if not isinstance(document, dict) or not document.get("map"):
+        return {}
+    answers = {"21014": document}
+    if document.get("chargeHandlePos"):
+        answers["21008"] = {"pos": document["chargeHandlePos"],
+                            "head": document.get("chargeHandlePhi", 0)}
+    return answers
+
+
+def complete_composite_reply(taskid, reply):
+    """The robot leaves the map (21014) and charger (21008) out of its 30000
+    reply and uploads the map as a separate event, so the app's request times out.
+    The Android app reads the map under 20002, the type the robot uploads it with."""
+    requested = COMPOSITE_REQUESTS.pop(taskid, None)
+    result = reply.get("data")
+    if not requested or not isinstance(result, dict):
+        return reply
+    commands = result.get("cmds") or []
+    answered = [str(command.get("infoType")) for command in commands]
+    stored = stored_composite_answers()
+    filled = {COMPOSITE_REPLY_TYPES.get(it, it): stored[it]
+              for it in requested if it in stored and it not in answered}
+    filled = {it: data for it, data in filled.items() if it not in answered}
+    log(f"   composite 30000 taskid={taskid} robot answered={','.join(answered)} "
+        f"filled from stored map={','.join(filled) or '-'}")
+    if not filled:
+        return reply
+    return {**reply, "data": {
+        **result,
+        "cmds": commands + [{"message": "ok", "infoType": int(it), "data": data}
+                            for it, data in filled.items()],
+        "fastCmds": (result.get("fastCmds") or []) + [int(it) for it in filled]}}
+
+
+def answer_auto_update_request(taskid, reply):
+    """The robot answers 21034 with a 99999 that has no code, which leaves the
+    Android app's 21034 pending; code 0 is that app's own default (no update prompt)."""
+    AUTO_UPDATE_REQUESTS.remove(taskid)
+    log(f"   21034 taskid={taskid} robot answered=99999 sent as 21034 code=0")
+    return {**reply, "infoType": 21034, "data": {"code": 0}}
+
+
+def start_path_reply_test(taskid):
+    while len(PATH_REPLY_TESTS) >= 32:
+        PATH_REPLY_TESTS.pop(next(iter(PATH_REPLY_TESTS)), None)
+    variant = PATH_REPLY_TESTS[taskid] = next(PATH_REPLY_VARIANTS)
+    log(f"   path reply test taskid={taskid} variant={variant} requested")
+    return variant
+
+
+def send_path_reply_variant(taskid, params, reply):
+    """The iPhone app shows the data of every reply but still times the command out
+    after 45 s. Each variant restores one difference from the robot's own reply or
+    from the real cloud, so the phone log shows which one the app accepts."""
+    variant = PATH_REPLY_TESTS.pop(taskid)
+    changes = {}
+    if variant in ("string-type", "all"):
+        changes["infoType"] = str(reply["infoType"])
+    if variant in ("extend", "all"):
+        changes["extend"] = {"taskid": taskid, "usid": params.get("usid", [""])[0]}
+    header = {}
+    if variant in ("robot-header", "all"):
+        header = {name: params[name][0] for name in
+                  ("infoType", "devType", "usid", "cmd_recv_time", "cmd_resp_time") if name in params}
+    data = json.dumps({**reply, **changes}, ensure_ascii=False) if changes else params["data"][0]
+
+    def send():
+        log(f"   path reply test taskid={taskid} variant={variant} sent")
+        forward_to_apps(21011, data, event=10, taskid=taskid, header=header)
+
+    if variant in ("delayed", "all"):
+        threading.Timer(1, send).start()
+    else:
+        send()
+
+
+def drop_expired_replies():
+    oldest_kept = time.monotonic() - HELD_REPLY_SECONDS
+    while HELD_REPLIES and HELD_REPLIES[0][0] < oldest_kept:
+        _, info_type, _, _, taskid, _ = HELD_REPLIES.pop(0)
+        log(f"   expired held reply infoType={info_type} taskid={taskid}")
+
+
+def add_app_client(conn):
+    """Register an app push channel and return the replies held for it."""
+    with APP_PUSH_LOCK:
+        APP_PUSH_CLIENTS.append(conn)
+        drop_expired_replies()
+        held = list(HELD_REPLIES)
+        HELD_REPLIES.clear()
+    return held
+
+
+def flush_held_replies(held):
+    for _, info_type, data_str, event, taskid, create_time in held:
+        log(f"   flushing held reply infoType={info_type} taskid={taskid}")
+        forward_to_apps(info_type, data_str, event, taskid, create_time)
+
+
+def forward_to_apps(info_type, data_str, event=4, taskid=None, create_time=None, hold=False,
+                    header=None):
     """Forward a robot status/event to all connected app push channels,
     wrapped the way the real cloud wraps it (stonegray's captured format)."""
     if not cfg().get("forward_apps", True):
         return
     with APP_PUSH_LOCK:
         clients = list(APP_PUSH_CLIENTS)
+        if not clients and hold:
+            drop_expired_replies()
+            HELD_REPLIES.append((time.monotonic(), info_type, data_str, event, taskid, create_time))
+            log(f"   held reply infoType={info_type} taskid={taskid}: no app client")
     if not clients:
         return
     envelope = {
+        **(header or {}),
         "createTime": str(create_time or int(time.time())),
         "data": data_str if isinstance(data_str, str) else json.dumps(data_str, ensure_ascii=False),
         "event": event,
@@ -1965,6 +2263,7 @@ def forward_to_apps(info_type, data_str, event=4, taskid=None, create_time=None)
     except Exception as e:
         log(f"   app-forward build failed: {e}")
         return
+    capture("apppush", json.dumps(envelope, ensure_ascii=False).encode())
     dead = []
     for c_ in clients:
         try:
@@ -2062,12 +2361,18 @@ def fake_response(method, path, headers, body, c, local_ip=""):
                     if remote_position:
                         status = dict(status)
                         status.update(remote_position)
-                    update_cleaning_history(status)
+                    save_replaced_run(status)
                     update_track(status)
+                    save_docked_run(status)
                 finished = STATE.get("history_updated_at") != history_before
                 STATE["last_status"] = status
                 STATE["last_status_at"] = int(time.time() * 1000)
                 save_state() if finished else save_state_soon()
+            elif it in (21011, "21011"):
+                store_path(evt.get("data"))
+                if params.get("usid", [""])[0] == "pwa":
+                    pwa_publish()
+                    return 200, "application/json", jbody(0)
             elif it in (21026, 21037, "21026", "21037"):
                 log(f"   remote response infoType={it} data={json.dumps(evt.get('data'), ensure_ascii=False)}")
                 if it in (21026, "21026"):
@@ -2086,11 +2391,23 @@ def fake_response(method, path, headers, body, c, local_ip=""):
                 save_state()
             if it:
                 pwa_publish()
+                if params.get("taskid", [None])[0] in PATH_REPLY_TESTS:
+                    send_path_reply_variant(params["taskid"][0], params, evt)
+                    return 200, "application/json", jbody(0)
+                app_data = params["data"][0]
+                if str(it) == "30000":
+                    app_data = json.dumps(complete_composite_reply(
+                        params.get("taskid", [None])[0], evt), ensure_ascii=False)
+                elif str(it) == "99999" and params.get("taskid", [None])[0] in AUTO_UPDATE_REQUESTS:
+                    it = 21034
+                    app_data = json.dumps(answer_auto_update_request(params["taskid"][0], evt))
                 forward_to_apps(
-                    it, params["data"][0],
+                    it, app_data,
                     event=10 if path.startswith("/clean/cmd/response") else 4,
                     taskid=params.get("taskid", [None])[0],
-                    create_time=params.get("createtime", [None])[0])
+                    create_time=params.get("createtime", [None])[0],
+                    hold=(path.startswith("/clean/cmd/response")
+                          and params.get("usid", ["pwa"])[0] != "pwa"))
         except Exception:
             pass
         return 200, "application/json", jbody(0)
@@ -2146,12 +2463,18 @@ def fake_response(method, path, headers, body, c, local_ip=""):
         if not ROBOT_PUSH.get("conn"):
             # errno:212 = "robot is offline" (the real cloud's answer shape)
             return 200, "application/json", jbody(212, {"taskid": taskid}, "Kehrroboter ist offline")
-        if data == "" or data == "{}":   # bare status query (app polls 20001): just report online
-            return 200, "application/json", jbody(0, {"taskid": taskid})
-        ok = send_robot_command(it, data, usid=app_sid or "app", taskid=taskid)
+        if it == "30000":
+            remember_composite_request(taskid, data)
+        elif it == "21034":
+            AUTO_UPDATE_REQUESTS.append(taskid)
+        answer = {"taskid": taskid}
+        if it == "21011" and c.get("path_reply_test"):
+            if start_path_reply_test(taskid) in ("empty-http-data", "all"):
+                answer = {}
+        ok = send_robot_command(it, data or "{}", usid=app_sid or "app", taskid=taskid)
         log(f"   app cmd/send infoType={it} -> {'sent' if ok else 'FAILED'}")
         return 200, "application/json", jbody(0 if ok else 212,
-                                              {"taskid": taskid},
+                                              answer,
                                               "Succeeded" if ok else "Kehrroboter ist offline")
     if path.startswith("/clean/record/setAreaSetting"):
         taskid = params.get("taskid", [""])[0] or secrets.token_hex(8)
@@ -2288,6 +2611,8 @@ def fake_response(method, path, headers, body, c, local_ip=""):
                 return 200, "application/json", jbody(100, errmsg="Map is not available")
         record["SN"] = ROBOT_SN
         return 200, "application/json", jbody(0, {"record": record})
+    if path.startswith("/common/share/"):
+        return 200, "application/json", jbody(0, {"list": []})
     if path.startswith("/clean/ad/applist"):
         return 200, "application/json", jbody(0, {"data": []})
     if path.startswith("/clean/record/statis") or path.startswith("/clean/record/allStatis"):
@@ -2367,6 +2692,7 @@ def http_loop(conn, peer, first_chunk):
                    b"Connection: %s\r\n\r\n") % (status, ctype.encode(), len(resp), conn_hdr) + resp
             conn.sendall(out)
             log(f"   -> {status} {len(resp)}B  {resp[:200]!r}")
+            capture("response", f"{peer} {m} {p} {status}\n".encode() + resp)
             if close_after:
                 try:
                     conn.close()
@@ -2500,9 +2826,9 @@ def push_local(conn, peer, first_chunk):
                     pwa_publish()
                     log(f"PUSH {peer} -> robot login accepted; command channel armed")
                 else:
-                    with APP_PUSH_LOCK:
-                        APP_PUSH_CLIENTS.append(conn)
+                    held = add_app_client(conn)
                     log(f"PUSH {peer} -> app login accepted; {len(APP_PUSH_CLIENTS)} app client(s)")
+                    flush_held_replies(held)
                 session["activity"] = time.monotonic()
                 continue
             # types 0x0003 (data) / 0x0004 (ack): len(2) + ack string
@@ -2590,6 +2916,7 @@ HTTP_METHODS = (b"GET ", b"POST", b"PUT ", b"HEAD", b"DELE", b"OPTI")
 def make_ssl_ctx():
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     ctx.load_cert_chain(CERT, KEY)
+    ctx.sni_callback = lambda sock, name, _: log(f"TLS SNI {name!r} from {sock.getpeername()[0]}:{sock.getpeername()[1]}")
     return ctx
 
 
@@ -2657,6 +2984,7 @@ def main():
     if not FAKE_IP:
         FAKE_IP = lan_ip()
     load_state()
+    restore_lost_room_names()
     log(f"=== fakecloud v3.0 up  http=:{HTTP_PORT} tls=:{TLS_PORT} fake_ip={FAKE_IP} "
         f"cert={CERT}")
     signal.signal(signal.SIGTERM, lambda *_: (save_state(), os._exit(0)))
@@ -2667,6 +2995,7 @@ def main():
         log("TLS listener DISABLED (TLS_PORT=0)")
     threading.Thread(target=nextdns_watchdog, daemon=True).start()
     threading.Thread(target=schedule_worker, daemon=True).start()
+    threading.Thread(target=path_worker, daemon=True).start()
     threading.Thread(target=remote_control_watchdog, daemon=True).start()
     while True:
         time.sleep(3600)
