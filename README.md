@@ -89,8 +89,8 @@ rooms** to tap rooms in cleaning order, adjust or clear the selection, and start
 a selective clean. Consumables, whole-home start, pause, dock, and find-robot are
 also available, along with quiet, auto, strong, and max suction controls. Device
 settings include 0–10 voice volume, robot LED, carpet boost, and gentle wall
-following. Experimental manual remote control provides press-and-hold forward,
-left, and right controls with automatic stop protection. The map refreshes automatically and the
+following. Experimental manual remote control provides a joystick
+with reverse and automatic stop protection. The map refreshes automatically and the
 cleaning trail is animated as new positions arrive. Draw custom zones or tap to place a cleaning spot, with one or two passes.
 The restriction editor adds rectangular no-go zones and virtual walls, and can remove
 existing restrictions. Recurring schedules support whole-home, selected-room, and

@@ -124,7 +124,7 @@ command `30000` (`21003` + `21023`). Recurring
 schedules support whole-home, room, zone, and spot cleaning through dedicated map
 pickers and 24-hour time controls; they run in `SCHEDULE_TIMEZONE`, persist across
 restarts, and report their last result in the PWA. Experimental manual remote control
-supports press-and-hold forward, left, and right movement using the robot's local UDP
+uses a joystick (or the arrow keys), including reverse, over the robot's local UDP
 `21020` protocol at 200 ms intervals, with release-to-stop, keyboard arrows, and a
 server-side watchdog. Command `21026` opens the session once and is repeated only
 while the robot's UDP replies are missing. The S7 does not advertise
@@ -174,7 +174,8 @@ events, and commands require authentication. The API is under `/pwa/api/`:
   the displayed estimate
 - `POST /remote`: `start` issues command `21026`, stops charging or pauses cleaning
   if needed, waits up to five seconds for the robot's local UDP endpoint, and returns
-  a session ID; `move` accepts `forward`, `left`, or `right` through UDP `21020`;
+  a session ID; `move` takes a joystick position `x`, `y` (-1 to 1, right and up positive)
+  and sends it as speeds through UDP `21020`;
   `release` sends zero speed; and `stop` exits remote mode with three UDP close
   packets. `move` and `release` carry a growing integer `order`, and older requests
   are ignored. Movement requires periodic requests: after 1 second without one the

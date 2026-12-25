@@ -6,7 +6,8 @@ const commandButtons = [...document.querySelectorAll("[data-action]")];
 const powerButtons = [...document.querySelectorAll("[data-power]")];
 const settingButtons = [...document.querySelectorAll("[data-setting]")];
 const resetButtons = [...document.querySelectorAll("[data-reset-part]")];
-const remoteDirectionButtons = [...document.querySelectorAll("[data-remote]")];
+const remoteStick = document.querySelector("#remote-stick");
+const remoteKnob = document.querySelector("#remote-knob");
 const volumeInput = document.querySelector("#volume");
 const volumeValue = document.querySelector("#volume-value");
 const connectionNote = document.querySelector("#connection-note");
@@ -121,8 +122,9 @@ let quietSaving = false;
 let resetPending = null;
 let remoteSession;
 let remoteOrder = 0;
-let remoteDirection;
+let remotePosition = null;
 let remoteMoveTimer;
+let remoteMoveSending = false;
 let remotePending = false;
 let loadedMapAt;
 let mapRequested = false;
@@ -1338,7 +1340,8 @@ powerButtons.forEach(button => {
 function clearRemoteMovement() {
   clearInterval(remoteMoveTimer);
   remoteMoveTimer = undefined;
-  remoteDirection = undefined;
+  remotePosition = null;
+  remoteKnob.style.transform = "";
 }
 
 function updateRemoteControls() {
@@ -1354,11 +1357,6 @@ function updateRemoteControls() {
   document.querySelector("#remote-status").textContent = remotePending
     ? active ? "Stopping remote mode…" : "Starting remote mode…"
     : active ? "Remote mode active" : "Remote mode is off";
-  remoteDirectionButtons.forEach(button => {
-    button.disabled = !online || !active || remotePending;
-    button.setAttribute("aria-pressed", String(button.dataset.remote === remoteDirection));
-  });
-  document.querySelector("#remote-release").disabled = !online || !active || remotePending;
 }
 
 function resetRemoteControl() {
@@ -1380,30 +1378,40 @@ function remoteMovementError(error) {
 }
 
 async function sendRemoteMove() {
-  if (!remoteSession || !remoteDirection) return;
+  // one move at a time: queued ones would hold back the release in the browser's connection pool
+  if (!remoteSession || !remotePosition || remoteMoveSending) return;
   const session = remoteSession;
-  const direction = remoteDirection;
+  remoteMoveSending = true;
   try {
-    await api("api/remote", { method: "POST", body: JSON.stringify({ action: "move", session, direction, order: ++remoteOrder }) });
+    await api("api/remote", {
+      method: "POST",
+      signal: AbortSignal.timeout(900),
+      body: JSON.stringify({ action: "move", session, ...remotePosition, order: ++remoteOrder })
+    });
   } catch (error) {
-    if (session === remoteSession && direction === remoteDirection) remoteMovementError(error);
+    if (error.status && session === remoteSession && remotePosition) remoteMovementError(error);
+  } finally {
+    remoteMoveSending = false;
   }
 }
 
-function beginRemoteDirection(direction) {
-  if (!remoteSession || remotePending || remoteDirection === direction) return;
-  clearRemoteMovement();
-  remoteDirection = direction;
-  updateRemoteControls();
-  sendRemoteMove();
-  remoteMoveTimer = setInterval(sendRemoteMove, 450);
+function moveRemote(x, y) {
+  if (!remoteSession || remotePending) return;
+  const length = Math.hypot(x, y);
+  const scale = length > 1 ? 1 / length : 1;
+  const travel = (remoteStick.clientWidth - remoteKnob.offsetWidth) / 2;
+  remoteKnob.style.transform = `translate(${x * scale * travel}px, ${-y * scale * travel}px)`;
+  remotePosition = length < 0.2 ? { x: 0, y: 0 } : { x: x * scale, y: y * scale };
+  if (!remoteMoveTimer) {
+    remoteMoveTimer = setInterval(sendRemoteMove, 200);
+    sendRemoteMove();
+  }
 }
 
-function endRemoteDirection(direction) {
-  if (direction && remoteDirection !== direction) return;
+function releaseRemote() {
+  if (!remotePosition) return;
   const session = remoteSession;
   clearRemoteMovement();
-  updateRemoteControls();
   if (!session) return;
   api("api/remote", { method: "POST", body: JSON.stringify({ action: "release", session, order: ++remoteOrder }) })
     .catch(remoteMovementError);
@@ -1449,35 +1457,61 @@ async function toggleRemoteControl() {
 }
 
 document.querySelector("#remote-toggle").addEventListener("click", toggleRemoteControl);
-document.querySelector("#remote-release").addEventListener("click", () => endRemoteDirection());
-remoteDirectionButtons.forEach(button => {
-  const direction = button.dataset.remote;
-  button.addEventListener("pointerdown", event => {
-    event.preventDefault();
-    button.setPointerCapture(event.pointerId);
-    beginRemoteDirection(direction);
-  });
-  ["pointerup", "pointercancel", "lostpointercapture"].forEach(type => {
-    button.addEventListener(type, () => endRemoteDirection(direction));
-  });
-  button.addEventListener("contextmenu", event => event.preventDefault());
-});
-
-const remoteKeys = { ArrowUp: "forward", KeyW: "forward", ArrowLeft: "left", KeyA: "left", ArrowRight: "right", KeyD: "right" };
-document.addEventListener("keydown", event => {
-  if (!remoteSession || /^(INPUT|SELECT|TEXTAREA)$/.test(event.target.tagName)) return;
-  const direction = remoteKeys[event.code];
-  if (!direction) return;
+let remotePointer = null;
+function dragRemoteStick(event) {
+  const bounds = remoteStick.getBoundingClientRect();
+  const travel = (bounds.width - remoteKnob.offsetWidth) / 2;
+  moveRemote((event.clientX - bounds.left - bounds.width / 2) / travel,
+    -(event.clientY - bounds.top - bounds.height / 2) / travel);
+}
+remoteStick.addEventListener("pointerdown", event => {
+  if (remotePointer !== null) return;
   event.preventDefault();
-  if (!event.repeat) beginRemoteDirection(direction);
+  remotePointer = event.pointerId;
+  remoteStick.setPointerCapture(event.pointerId);
+  dragRemoteStick(event);
+});
+remoteStick.addEventListener("pointermove", event => {
+  if (event.pointerId === remotePointer) dragRemoteStick(event);
+});
+["pointerup", "pointercancel", "lostpointercapture"].forEach(type => {
+  remoteStick.addEventListener(type, event => {
+    if (event.pointerId !== remotePointer) return;
+    remotePointer = null;
+    releaseRemote();
+  });
+});
+remoteStick.addEventListener("contextmenu", event => event.preventDefault());
+
+const remoteKeys = {
+  ArrowUp: [0, 1], KeyW: [0, 1], ArrowDown: [0, -1], KeyS: [0, -1],
+  ArrowLeft: [-1, 0], KeyA: [-1, 0], ArrowRight: [1, 0], KeyD: [1, 0]
+};
+const remoteKeysHeld = new Set();
+function driveWithKeys() {
+  if (!remoteKeysHeld.size) return releaseRemote();
+  const vectors = [...remoteKeysHeld].map(code => remoteKeys[code]);
+  moveRemote(vectors.reduce((sum, vector) => sum + vector[0], 0), vectors.reduce((sum, vector) => sum + vector[1], 0));
+}
+document.addEventListener("keydown", event => {
+  if (!remoteSession || !remoteKeys[event.code] || event.metaKey || event.ctrlKey || event.altKey
+      || /^(INPUT|SELECT|TEXTAREA)$/.test(event.target.tagName)) return;
+  event.preventDefault();
+  if (event.repeat) return;
+  remoteKeysHeld.add(event.code);
+  driveWithKeys();
 });
 document.addEventListener("keyup", event => {
-  const direction = remoteKeys[event.code];
-  if (direction) endRemoteDirection(direction);
+  if (remoteKeysHeld.delete(event.code)) driveWithKeys();
 });
-window.addEventListener("blur", () => endRemoteDirection());
+function dropRemoteInput() {
+  remoteKeysHeld.clear();
+  remotePointer = null;
+  releaseRemote();
+}
+window.addEventListener("blur", dropRemoteInput);
 document.addEventListener("visibilitychange", () => {
-  if (document.hidden) endRemoteDirection();
+  if (document.hidden) dropRemoteInput();
 });
 window.addEventListener("pagehide", () => {
   if (remoteSession) {

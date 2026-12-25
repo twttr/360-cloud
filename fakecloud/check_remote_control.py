@@ -80,29 +80,34 @@ fakecloud.STATE["last_status"] = {"state": 1}
 status, answer = remote(action="start")
 assert status == 202 and robot.commands == ["21026", "21017"], (status, answer, robot.commands)
 session = answer["session"]
-assert remote(action="move", session=session, direction="forward", order=1)[0] == 202
+assert remote(action="move", session=session, x=0, y=1, order=1)[0] == 202
 time.sleep(0.5)
 assert robot.speeds()[-1] == (0.3, 0.0)
 assert fakecloud.STATE["last_status"]["phi"] == 1570
 remote(action="release", session=session, order=3)
-remote(action="move", session=session, direction="forward", order=2)
+remote(action="move", session=session, x=0, y=1, order=2)
 time.sleep(0.5)
 assert robot.speeds()[-1] == (0.0, 0.0)
 
 # a held direction whose requests stop arriving: the robot halts, the session survives
-remote(action="move", session=session, direction="left", order=4)
+remote(action="move", session=session, x=-1, y=0, order=4)
 time.sleep(1.8)
 assert robot.speeds()[-1] == (0.0, 0.0)
-assert remote(action="move", session=session, direction="left", order=5)[0] == 202
+assert remote(action="move", session=session, x=-1, y=0, order=5)[0] == 202
 time.sleep(0.4)
-assert robot.speeds()[-1] == (0.0, 1.5)
+assert robot.speeds()[-1] == (0.0, 1.49)
+
+assert remote(action="move", session=session, x=5, y=-1, order=6)[0] == 202
+time.sleep(0.4)
+assert robot.speeds()[-1] == (-0.15, -1.49)
+assert remote(action="move", session=session, x="1", y=0, order=7)[0] == 400
 
 # lost UDP replies: armed again, no 21037, same session
 robot.replies = False
 time.sleep(2)
 assert robot.commands.count("21026") == 2 and "21037" not in robot.commands, robot.commands
 robot.replies = True
-assert remote(action="move", session=session, direction="right", order=6)[0] == 202
+assert remote(action="move", session=session, x=1, y=0, order=8)[0] == 202
 
 # stop while moving: zero speed, then the close packets, then nothing
 assert remote(action="stop", session=session)[0] == 200
@@ -110,7 +115,7 @@ time.sleep(0.5)
 assert robot.speeds()[-1] == (0.0, 0.0) and robot.closes() == 3
 assert [p["data"]["ctrlCode"] for p in robot.packets[-4:]] == [3013, 4000, 4000, 4000]
 assert [p["packId"] for p in robot.packets] == sorted({p["packId"] for p in robot.packets})
-assert remote(action="move", session=session, direction="left", order=7)[0] == 409
+assert remote(action="move", session=session, x=-1, y=0, order=7)[0] == 409
 
 # endpoint reported after the session ended: the robot is taken out of remote mode
 robot.opens = False
@@ -129,5 +134,5 @@ fakecloud.REMOTE_SILENT_CLOSE = 1.0
 session = remote(action="start")[1]["session"]
 time.sleep(2)
 assert robot.closes() == 9
-assert remote(action="move", session=session, direction="left", order=1)[0] == 409
+assert remote(action="move", session=session, x=-1, y=0, order=1)[0] == 409
 print("OK")

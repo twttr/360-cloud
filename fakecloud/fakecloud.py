@@ -258,11 +258,7 @@ PWA_SETTING_FIELDS = {
     "kitchenBathroomLast": "kitchenToiletLastSweep",
     "roomMaterial": "roomMaterial",
 }
-PWA_REMOTE_DIRECTIONS = {
-    "forward": (0.3, 0.0),
-    "left": (0.0, 1.5),
-    "right": (0.0, -1.5),
-}
+REMOTE_MAX_FORWARD, REMOTE_MAX_BACKWARD, REMOTE_MAX_TURN = 0.3, 0.15, 1.49    # as in the official app
 REMOTE_CONTROL = {"session": None, "udp": None, "ready": None, "packet_id": 0, "order": 0,
                   "moving": False, "last_move": 0.0, "last_request": 0.0}
 REMOTE_START_TIMEOUT = 5.0    # robot must report its UDP endpoint
@@ -621,6 +617,15 @@ def pwa_publish():
                 pass
 
 
+def remote_speed(x, y):
+    """Joystick position (right and up are positive, -1..1) to (speedV, speedW)."""
+    if any(not isinstance(value, (int, float)) or isinstance(value, bool)
+           or not math.isfinite(value) for value in (x, y)):
+        raise ValueError("Joystick position must be two numbers")
+    x, y = max(-1.0, min(1.0, x)), max(-1.0, min(1.0, y))
+    return y * (REMOTE_MAX_FORWARD if y > 0 else REMOTE_MAX_BACKWARD), -x * REMOTE_MAX_TURN
+
+
 def next_remote_packet_id():
     with REMOTE_CONTROL_LOCK:
         REMOTE_CONTROL["packet_id"] += 1
@@ -674,6 +679,7 @@ def leave_remote_mode(control):
 
 def remote_control_worker(control, session):
     """Own the socket: stream the wanted speed like the official app, then leave remote mode."""
+    logged_speed, logged_at = (0.0, 0.0), 0.0
     while not control["stop_event"].is_set():
         started = time.monotonic()
         try:
@@ -683,6 +689,11 @@ def remote_control_worker(control, session):
             log(f"   PWA remote UDP error: {error}")
         now = time.monotonic()
         silent = now - control["last_reply"]
+        if control["speed"] != logged_speed and now - logged_at >= 0.5:
+            position = STATE.get("remote_position") or {}
+            logged_speed, logged_at = control["speed"], now
+            log(f"   PWA remote speed={logged_speed} pos={position.get('pos')} phi={position.get('phi')}"
+                f" reply_age={silent:.1f}s")
         if silent > REMOTE_SILENT_CLOSE:
             log("   PWA remote UDP silent; closing the session")
             close_remote_control(session, wait=False)
@@ -1896,9 +1907,11 @@ def pwa_handle_http(conn, method, path, headers, body, peer):
                 if not close_remote_control(session):
                     return json_response(503, {"error": "Remote control could not be stopped"})
                 return json_response(200, {"active": False})
-            direction = request.get("direction")
-            if action == "move" and direction not in PWA_REMOTE_DIRECTIONS:
-                return json_response(400, {"error": "Unknown remote-control direction"})
+            try:
+                speed = (remote_speed(request.get("x"), request.get("y")) if action == "move"
+                         else (0.0, 0.0))
+            except ValueError as error:
+                return json_response(400, {"error": str(error)})
             order = request.get("order")
             if not isinstance(order, int) or isinstance(order, bool):
                 return json_response(400, {"error": "Remote-control request order is required"})
@@ -1912,8 +1925,7 @@ def pwa_handle_http(conn, method, path, headers, body, peer):
                     now = time.monotonic()
                     REMOTE_CONTROL.update({"order": order, "moving": action == "move",
                                            "last_move": now, "last_request": now})
-                    control["speed"] = (PWA_REMOTE_DIRECTIONS[direction] if action == "move"
-                                        else (0.0, 0.0))
+                    control["speed"] = speed
             return json_response(202, {"accepted": True, "active": True})
         if clean_path == "/pwa/api/clean-rooms" and method == "POST":
             try:
