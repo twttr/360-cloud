@@ -78,6 +78,7 @@ DEFAULT_CFG = {
     "list_get_answer": None,      # None -> f"{FAKE_IP}:{TLS_PORT}"
     "debug_capture": False,
     "path_reply_test": False,
+    "report_reply_test": False,
 }
 
 def cfg():
@@ -143,6 +144,9 @@ AUTO_UPDATE_REQUESTS = collections.deque(maxlen=32)
 PATH_REPLY_VARIANTS = itertools.cycle(
     ("unchanged", "string-type", "robot-header", "extend", "delayed", "empty-http-data", "all"))
 PATH_REPLY_TESTS = {}
+REPORT_REPLY_VARIANTS = itertools.cycle(
+    ("unchanged", "empty-data", "compact-json", "keep-alive", "all"))
+REPORT_REPLY_TEST = {"report": None, "variant": None}
 HELD_REPLIES = []
 HELD_REPLY_SECONDS = 30
 ROBOT_PUSH = {"conn": None, "lock": threading.Lock(), "seq": {"seq": 0x5A61111111111111}}
@@ -2227,6 +2231,30 @@ def send_path_reply_variant(taskid, params, reply):
         send()
 
 
+def next_report_reply_variant(body):
+    """The robot uploads its cleaning report again and again although every upload is
+    answered. Each upload gets the next variant, so the last one logged before the
+    uploads stop is the reply the robot accepts."""
+    match = re.search(rb'name="datafile"; filename="([^"\r\n]+)"', body)
+    if not match:
+        return None
+    report = match.group(1).decode("latin1")
+    if report == REPORT_REPLY_TEST["report"]:
+        log(f"   report reply test {report} repeated after variant={REPORT_REPLY_TEST['variant']}")
+    variant = next(REPORT_REPLY_VARIANTS)
+    REPORT_REPLY_TEST.update(report=report, variant=variant)
+    log(f"   report reply test {report} variant={variant} sent")
+    return variant
+
+
+def report_reply(variant, resp):
+    reply = json.loads(resp)
+    if variant in ("empty-data", "all"):
+        reply["data"] = {}
+    separators = (",", ":") if variant in ("compact-json", "all") else None
+    return json.dumps(reply, ensure_ascii=False, separators=separators).encode()
+
+
 def drop_expired_replies():
     oldest_kept = time.monotonic() - HELD_REPLY_SECONDS
     while HELD_REPLIES and HELD_REPLIES[0][0] < oldest_kept:
@@ -2702,7 +2730,12 @@ def http_loop(conn, peer, first_chunk):
             # uploads (multipart) get Connection: close — embedded clients often
             # read-to-close and mis-handle keep-alive on big posts
             is_upload = "multipart/form-data" in headers.get("content-type", "")
-            close_after = is_upload or c.get("close_after_response")
+            variant = (next_report_reply_variant(body)
+                       if is_upload and c.get("report_reply_test") else None)
+            if variant:
+                resp = report_reply(variant, resp)
+            close_after = ((is_upload and variant not in ("keep-alive", "all"))
+                           or c.get("close_after_response"))
             conn_hdr = b"close" if close_after else b"keep-alive"
             out = (b"HTTP/1.1 %d OK\r\nContent-Type: %s\r\nContent-Length: %d\r\n"
                    b"Connection: %s\r\n\r\n") % (status, ctype.encode(), len(resp), conn_hdr) + resp
