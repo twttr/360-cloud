@@ -92,13 +92,13 @@ def import_backup(payload):
         before = len(existing)
         saved_maps.save_snapshot(document, item.get("name", ""), collection=1)
         imported_maps += len(saved_maps.all_entries()) - before
-    known = {record.get("id"): record for record in STATE.get("history", [])}
+    known = {record.get("id"): record for record in STATE.setdefault("history", [])}
     imported_history = 0
     for item in history:
         record = validate_run(item)
         current = known.get(record["id"])
         if current is None:
-            STATE.setdefault("history", []).append(record)
+            STATE["history"].append(record)
             known[record["id"]] = record
             imported_history += 1
         elif record.get("map") and not current.get("map"):

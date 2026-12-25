@@ -31,6 +31,12 @@ def test_a_backup_can_be_restored_on_an_empty_server(backup):
     assert STATE["history"] == [RUN]
 
 
+def test_maps_can_be_restored_before_the_first_cleaning(backup):
+    del STATE["history"]
+    status, result = web("POST", "backup", {**backup, "history": []})
+    assert status == 200 and result["history"] == 0
+
+
 def test_restoring_twice_adds_nothing(backup):
     status, result = web("POST", "backup", backup)
     assert status == 200 and (result["maps"], result["history"]) == (0, 0)

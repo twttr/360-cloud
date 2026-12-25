@@ -93,7 +93,9 @@ def main():
     room_naming.restore_lost_room_names()
     log(f"=== fakecloud v3.0 up  http=:{settings.HTTP_PORT} tls=:{settings.TLS_PORT} fake_ip={settings.FAKE_IP} "
         f"cert={settings.CERT}")
-    signal.signal(signal.SIGTERM, lambda *_: (save_state(), os._exit(0)))
+    # Blocked in every thread and awaited below: a handler runs only in the main thread,
+    # which stays asleep when the kernel hands the signal to another one.
+    signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})
     threading.Thread(target=Mux(settings.HTTP_PORT).serve, daemon=True).start()
     if settings.TLS_PORT > 0:
         threading.Thread(target=Mux(settings.TLS_PORT, make_ssl_ctx()).serve, daemon=True).start()
@@ -103,8 +105,9 @@ def main():
     threading.Thread(target=scheduler.worker, daemon=True).start()
     threading.Thread(target=runs.path_worker, daemon=True).start()
     threading.Thread(target=remote_control.watchdog, daemon=True).start()
-    while True:
-        time.sleep(3600)
+    signal.sigwait({signal.SIGTERM})
+    save_state()
+    os._exit(0)
 
 
 def nextdns_watchdog():
