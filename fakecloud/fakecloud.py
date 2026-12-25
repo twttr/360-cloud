@@ -2352,6 +2352,9 @@ def fake_response(method, path, headers, body, c, local_ip=""):
             store_map_upload(headers["content-type"], body)
             mtask = _re.search(rb'name="taskid"\r\n\r\n([^\r\n]+)', body)
             data = {"taskid": mtask.group(1).decode()} if mtask else {}
+            report = _re.search(rb'filename="([^"_]+)_\d+_(\d+)_', body)
+            if report:
+                data["cleanId"] = b"-".join(report.groups()).decode("latin1")
             mm = _re.search(rb'\{"infoType":20002.*?\}\r?\n', body, _re.S)
             if mm:
                 try:
