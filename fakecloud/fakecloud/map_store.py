@@ -32,7 +32,7 @@ def store_map(document):
     if not document.get("width") or not document.get("height"):
         return False
     previous = load_json(settings.MAP_FILE)
-    if previous and saved_maps.map_identity(previous) != saved_maps.map_identity(document):
+    if previous and previous.get("mapId") != document.get("mapId"):
         saved_maps.archive_current_map()
         room_naming.carry_room_names(previous, document)
     atomic_json(settings.MAP_FILE, document)

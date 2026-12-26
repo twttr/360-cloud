@@ -121,8 +121,8 @@ new trail segments are drawn with a short animation. Select a history run to ope
 its map and replay its trail. New runs retain their maps locally. Older imported
 runs with no captured map remain metadata-only. **Saved maps & backup** saves,
 renames, deletes, exports, and restores local map snapshots, and exports/imports
-all snapshots and captured history as credential-free JSON. Changing to a new map
-identity automatically archives the previous map. Restore uses command `21025`
+all snapshots and captured history as credential-free JSON. Changing to a new
+`mapId` automatically archives the previous map. Restore uses command `21025`
 and an MD5-checked local HTTP download; the current map is archived first. The
 responsive layout supports phone and desktop screens; the map always fits
 the available space and can be panned. Choose **Rooms**, **Draw zone**, or **Spot**

@@ -48,6 +48,21 @@ def test_a_run_that_never_docked_is_saved_when_the_next_starts():
     assert durations() == [300]
 
 
+def test_a_new_clean_id_after_the_report_is_not_another_run():
+    status("smart", 1190, 24, [500, 0])
+    status("charge", 1203, 24, [0, 0])
+    started = STATE["track"]["startedAt"]
+    for mode in ("charge", "fullcharge"):
+        for later in (0, 80):
+            report(20001, {"cleanId": "renamed", "mode": mode, "cleanTime": 1203, "cleanArea": 24,
+                           "pos": [0, 0], "timeStamp": START + 1203 + later})
+    assert durations() == [1203] and STATE["track"]["startedAt"] == started
+    status("smart", 5, 0, [60, 0], START + 30000, clean_id="renamed")
+    status("charge", 300, 6, [0, 0], START + 30000, clean_id="renamed")
+    assert durations() == [1203, 300]
+    assert STATE["history"][-1]["startedAt"] == (START + 30000) * 1000
+
+
 def test_history_for_the_clients():
     status("smart", 300, 5, [20, 0])
     status("charge", 320, 6, [0, 0])
@@ -103,6 +118,15 @@ class TestPath:
         assert self.requested_start() is None
         self.answer(9, 0, [[1, 1]], 1)
         assert self.shown() == PATH and STATE["history"][-1]["track"] == PATH
+
+    def test_the_path_is_completed_under_the_new_clean_id(self):
+        self.answer(1, 0, PATH[:2500], 2500)
+        status("charge", 900, 20, [0, 0])
+        status("charge", 900, 20, [0, 0], clean_id="renamed")
+        assert self.requested_start() == 2500
+        self.answer(1, 2500, PATH[2500:], 3000)
+        assert self.shown() == PATH
+        assert [run["track"] for run in STATE["history"]] == [PATH]
 
     def test_the_path_of_the_previous_run_is_ignored(self):
         self.answer(1, 0, PATH[:9], 9)
