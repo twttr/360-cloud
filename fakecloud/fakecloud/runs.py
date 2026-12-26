@@ -22,9 +22,10 @@ def save_run(run, ended_at):
     track = STATE.get("track") or {}
     started_at = track.get("startedAt") or int(ended_at - duration * 1000)
     record_id = f"{run['cleanId']}:{started_at}"
-    existing = find_run(record_id)
-    if existing and existing.get("cleanTime") == duration:
+    if any(record.get("startedAt") == started_at and record.get("cleanTime") == duration
+           for record in STATE.get("history", [])):
         return
+    existing = find_run(record_id)
     try:
         with open(settings.MAP_FILE) as f:
             map_document = json.load(f)
@@ -97,7 +98,9 @@ def update_track(status):
     restarted = (isinstance(clean_time, (int, float))
                  and isinstance(previous_time, (int, float))
                  and clean_time < previous_time)
-    if track.get("cleanId") != clean_id or restarted:
+    # Once its report is accepted the robot reports the finished run under a new cleanId.
+    same_run = track.get("cleanId") == clean_id or (is_number(clean_time) and clean_time == previous_time)
+    if not track or restarted or not same_run:
         started_at = int(time.time() * 1000)
         if isinstance(status.get("timeStamp"), (int, float)):
             started_at = int(status["timeStamp"] * 1000)
@@ -161,7 +164,8 @@ def request_path():
     """Asks for the points still missing; gives up when an idle robot does not answer."""
     track, status = STATE.get("track") or {}, STATE.get("last_status") or {}
     if (not robot.is_online() or not track or track.get("pathComplete")
-            or not status.get("cleanTime") or status.get("cleanId") != track.get("cleanId")):
+            or not status.get("cleanTime")
+            or (status.get("cleanId") != track.get("cleanId") and not is_docked(status))):
         return
     run_state = (track["startedAt"], status["cleanTime"], is_docked(status))
     if PATH_POLL["run_state"] != run_state:

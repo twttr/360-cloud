@@ -122,6 +122,14 @@ def test_saved_maps_in_the_app():
     assert saved_maps() == []
 
 
+def test_only_a_different_map_archives_the_previous_one():
+    map_store.store_map(robot_map())
+    map_store.store_map(robot_map(clean_id="renamed"))
+    assert saved_maps() == []
+    map_store.store_map(robot_map(2, clean_id="next"))
+    assert [entry["cleanId"] for entry in saved_maps()] == ["renamed"]
+
+
 def test_an_unknown_map_download_is_not_found():
     for map_id in ("missing", "../state", ""):
         assert cloud_api.answer("GET", f"/clean/record/downloadMap?id={map_id}", {}, b"", {})[0] == 404
